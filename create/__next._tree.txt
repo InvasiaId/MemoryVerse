@@ -1,0 +1,6 @@
+:HL["/MemoryVerse/_next/static/chunks/1s73uol1g6ryr.css","style"]
+:HL["/MemoryVerse/_next/static/media/61715dc81dd9b4e8-s.p.0ez3bnoxb63ra.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/MemoryVerse/_next/static/media/d8aeca813a9ab546-s.p.18rizl4rsrl42.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+2:[["children",{"s":"__PAGE__","h":160}]]
+1:[["children",{"s":"create","h":96,"c":"$Q2"}]]
+0:{"b":"YVAF7M7Qu2knRYeu9xYdt","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
