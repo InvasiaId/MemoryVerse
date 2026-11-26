@@ -1,0 +1,155 @@
+@import "tailwindcss";
+
+:root {
+  --mv-paper: #fbf9f3;
+  --mv-paper-warm: #f4efe4;
+  --mv-card: #ffffff;
+  --mv-clover-tint: #eef4ec;
+  --mv-rose-tint: #fbeef1;
+  --mv-butter-tint: #fdf5df;
+  --mv-ink: #2a2730;
+  --mv-muted: #655e6e;
+  --mv-border: #e5ddd0;
+  --mv-berry: #d85a7f;
+  --mv-berry-lip: #ab3c5d;
+  --mv-meadow: #4e9a76;
+  --mv-meadow-lip: #377557;
+  --mv-butter: #f2c96b;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--mv-paper);
+  color: var(--mv-ink);
+}
+
+body {
+  font-family: var(--font-jakarta), system-ui, -apple-system, sans-serif;
+  background-color: var(--mv-paper);
+  background-image: radial-gradient(#e6dfd1 0.75px, transparent 0.75px);
+  background-size: 24px 24px;
+  color: var(--mv-ink);
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4,
+.font-display {
+  font-family: var(--font-fredoka), system-ui, sans-serif;
+  letter-spacing: -0.01em;
+}
+
+@layer components {
+  /* Tactile physical craft buttons inside @layer components so Tailwind responsive utilities (hidden, md:hidden) win cleanly */
+  .mv-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.55rem;
+    background-color: var(--mv-berry);
+    color: #ffffff;
+    font-weight: 600;
+    border-radius: 9999px;
+    border: 1.5px solid #9e3353;
+    box-shadow: 0 3px 0 0 var(--mv-berry-lip);
+    transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .mv-btn-primary:hover {
+    background-color: #df6689;
+  }
+
+  .mv-btn-primary:active {
+    transform: translateY(2px);
+    box-shadow: 0 1px 0 0 var(--mv-berry-lip);
+  }
+
+  .mv-btn-primary:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  .mv-btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    background-color: #ffffff;
+    color: var(--mv-ink);
+    font-weight: 600;
+    border-radius: 9999px;
+    border: 1.5px solid #d5cbbd;
+    box-shadow: 0 3px 0 0 #dfd6c7;
+    transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .mv-btn-secondary:hover {
+    background-color: #fdfbf7;
+  }
+
+  .mv-btn-secondary:active {
+    transform: translateY(2px);
+    box-shadow: 0 1px 0 0 #dfd6c7;
+  }
+
+  .mv-btn-meadow {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    background-color: var(--mv-meadow);
+    color: #ffffff;
+    font-weight: 600;
+    border-radius: 9999px;
+    border: 1.5px solid #2e664b;
+    box-shadow: 0 3px 0 0 var(--mv-meadow-lip);
+    transition: transform 120ms ease, box-shadow 120ms ease;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .mv-btn-meadow:active {
+    transform: translateY(2px);
+    box-shadow: 0 1px 0 0 var(--mv-meadow-lip);
+  }
+
+  /* Archival Polaroid & Keepsake Stationery surfaces */
+  .mv-paper-sheet {
+    background-color: #ffffff;
+    border: 1.5px solid var(--mv-border);
+    box-shadow: 0 6px 0 0 #ece5d8;
+    border-radius: 1.35rem;
+  }
+
+  .mv-polaroid-frame {
+    background-color: #fffdf9;
+    border: 1.5px solid #e4dccf;
+    padding: 0.65rem 0.65rem 1.35rem 0.65rem;
+    border-radius: 0.9rem;
+    box-shadow: 0 8px 20px -8px rgba(58, 46, 39, 0.14);
+  }
+
+  .mv-stamp-card {
+    background-color: #fffdf8;
+    border: 2px dashed #d8cebe;
+    border-radius: 1.15rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
