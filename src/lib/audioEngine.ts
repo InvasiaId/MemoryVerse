@@ -27,6 +27,7 @@ const MELODIES: Record<MelodyId, { tempoMs: number; notes: number[] }> = {
 
 class CozyAudioController {
   private ctx: AudioContext | null = null;
+  private recordDest: MediaStreamAudioDestinationNode | null = null;
   private timerId: ReturnType<typeof setInterval> | null = null;
   private stepIndex = 0;
   private isMuted = false;
@@ -136,13 +137,26 @@ class CozyAudioController {
       gain.gain.linearRampToValueAtTime(peak, now + 0.03);
       gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.05);
 
-      osc.connect(gain).connect(this.ctx.destination);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      if (this.recordDest) {
+        gain.connect(this.recordDest);
+      }
       osc.start(now);
       osc.stop(now + 1.1);
     };
 
     triggerNote();
     this.timerId = setInterval(triggerNote, config.tempoMs);
+  }
+
+  public getRecordingAudioTrack(): MediaStreamTrack | null {
+    const ctx = this.ensureContext();
+    if (!ctx || typeof ctx.createMediaStreamDestination !== "function") return null;
+    if (!this.recordDest) {
+      this.recordDest = ctx.createMediaStreamDestination();
+    }
+    return this.recordDest.stream.getAudioTracks()[0] ?? null;
   }
 
   public stopAmbience() {

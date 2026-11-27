@@ -9,6 +9,7 @@ import {
   CheckBadgeIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  CloseCrossIcon,
   GiftBoxIcon,
   IslandLogoIcon,
   LockKeyIcon,
@@ -28,11 +29,18 @@ import { LIFE_MAP_LIST, MAP_THEMES } from "@/lib/maps";
 import { serializeWorldForUrl } from "@/lib/share";
 import { useMemoryStore } from "@/store/useMemoryStore";
 import {
+  AvatarAccessoryId,
+  CharacterCustomization,
+  DEFAULT_AVATAR,
+  DecorPropId,
+  HairStyleId,
   LifeMapId,
+  LightingMood,
   MelodyId,
   MemorySlot,
   MemoryWorld,
   PrivacyMode,
+  ViewDimensionMode,
 } from "@/types/memory";
 
 const PRESET_ART_LIST = [
@@ -42,6 +50,14 @@ const PRESET_ART_LIST = [
   { label: "Meja Belajar Malam", url: ILLUSTRATED_POLAROIDS.campusDeskNight },
   { label: "Halte Hujan", url: ILLUSTRATED_POLAROIDS.rainyStop },
   { label: "Altar Taman", url: ILLUSTRATED_POLAROIDS.weddingArch },
+];
+
+const DECOR_OPTIONS: Array<{ id: DecorPropId; label: string }> = [
+  { id: "sleeping-cat", label: "Kucing Tidur" },
+  { id: "acoustic-guitar", label: "Gitar Akustik" },
+  { id: "star-telescope", label: "Teleskop Bintang" },
+  { id: "tea-picnic", label: "Piknik Teh" },
+  { id: "flower-vase", label: "Vas Bunga" },
 ];
 
 function createInitialSlots(mapId: LifeMapId, creatorName: string): MemorySlot[] {
@@ -56,7 +72,7 @@ function createInitialSlots(mapId: LifeMapId, creatorName: string): MemorySlot[]
     "Momen sederhana yang waktu itu terasa biasa saja, tapi sekarang jadi salah satu kenangan paling hangat.",
     "Foto yang selalu bikin senyum setiap kali dibuka kembali.",
     "Terima kasih sudah hadir dan menemani perjalanan sejauh ini.",
-    "Semoga cerita baik kita terus bertambah di pulau-pulau berikutnya.",
+    "Semoga cerita baik kita terus bertambah di dunia-dunia berikutnya.",
   ];
 
   return theme.hotspotTemplates.map((tpl, idx) => ({
@@ -72,6 +88,7 @@ function createInitialSlots(mapId: LifeMapId, creatorName: string): MemorySlot[]
     }).format(new Date()),
     authorName: creatorName || "Aku",
     imageUrl: PRESET_ART_LIST[idx % PRESET_ART_LIST.length].url,
+    mountStyle: tpl.mountStyle,
     position: tpl.position,
     rotationY: tpl.rotationY,
     cameraPos: tpl.cameraPos,
@@ -83,7 +100,9 @@ function CreateWizardInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const hydrate = useMemoryStore((s) => s.hydrate);
+  const hydrated = useMemoryStore((s) => s.hydrated);
   const getAllWorlds = useMemoryStore((s) => s.getAllWorlds);
+  const getWorldById = useMemoryStore((s) => s.getWorldById);
   const saveWorld = useMemoryStore((s) => s.saveWorld);
   const userWorlds = useMemoryStore((s) => s.userWorlds);
 
@@ -91,25 +110,36 @@ function CreateWizardInner() {
     hydrate();
   }, [hydrate]);
 
+  const editIdParam = searchParams.get("edit");
   const initialTemplateParam = searchParams.get("template") as LifeMapId | null;
   const validInitialMap: LifeMapId =
     initialTemplateParam && MAP_THEMES[initialTemplateParam]
       ? initialTemplateParam
-      : "sweetheart-garden";
+      : "campus-loft";
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [editingWorldId, setEditingWorldId] = useState<string | null>(null);
+  const [isDirty, setIsDirty] = useState(false);
+
   const [mapId, setMapId] = useState<LifeMapId>(validInitialMap);
-  const [title, setTitle] = useState("Pulau Kenangan Kita");
+  const [title, setTitle] = useState("Ruang Kenangan Kita");
   const [subtitle, setSubtitle] = useState(
     "Kumpulan foto, suara, dan cerita hangat yang tak ingin terlupa."
   );
   const [creatorName, setCreatorName] = useState("Nisa");
+  const [lightingMood, setLightingMood] = useState<LightingMood>("morning");
+  const [avatar, setAvatar] = useState<CharacterCustomization>({
+    ...DEFAULT_AVATAR,
+    coatColor: MAP_THEMES[validInitialMap].palette.accent,
+  });
+  const [decorProps, setDecorProps] = useState<DecorPropId[]>(["sleeping-cat"]);
 
   const [slots, setSlots] = useState<MemorySlot[]>(() =>
     createInitialSlots(validInitialMap, "Nisa")
   );
   const [activeSlotIdx, setActiveSlotIdx] = useState(0);
   const [focusTarget, setFocusTarget] = useState<CameraFocusTarget>({ kind: "overview" });
+  const [previewMode, setPreviewMode] = useState<ViewDimensionMode>("2.5d");
 
   // Step 3 settings
   const [capsuleEnabled, setCapsuleEnabled] = useState(true);
@@ -135,7 +165,55 @@ function CreateWizardInner() {
   const [privacyMode, setPrivacyMode] = useState<PrivacyMode>("unlisted");
   const [pinCode, setPinCode] = useState("");
 
-  // Media helpers
+  // Load existing world if `?edit=<id>` is passed
+  const loadedEditRef = useRef(false);
+  useEffect(() => {
+    if (!hydrated || !editIdParam || loadedEditRef.current) return;
+    const existing = getWorldById(editIdParam);
+    if (!existing) return;
+    loadedEditRef.current = true;
+    setEditingWorldId(existing.id);
+    setMapId(existing.mapId);
+    setTitle(existing.title);
+    setSubtitle(existing.subtitle);
+    setCreatorName(existing.creatorName);
+    setLightingMood(existing.lightingMood ?? "morning");
+    setAvatar(
+      existing.avatar ?? {
+        ...DEFAULT_AVATAR,
+        coatColor: MAP_THEMES[existing.mapId].palette.accent,
+      }
+    );
+    setDecorProps(existing.decorProps ?? []);
+    setSlots(existing.memories);
+    setCapsuleEnabled(existing.timeCapsule.enabled);
+    setCapsuleUnlockLocal(existing.timeCapsule.unlockAtIso.slice(0, 16));
+    setCapsuleRecipient(existing.timeCapsule.recipientName);
+    setCapsuleHint(existing.timeCapsule.sealedHint);
+    if (existing.timeCapsule.secretLetter) {
+      setCapsuleSecret(existing.timeCapsule.secretLetter);
+    }
+    setPortalEnabled(existing.portal.enabled);
+    setPortalTargetId(existing.portal.targetWorldId);
+    setPortalLabel(existing.portal.portalLabel);
+    setMelodyId(existing.melodyId);
+    setGiftWrapEnabled(existing.giftWrapEnabled);
+    setSharedWorldEnabled(existing.sharedWorldEnabled);
+    setPrivacyMode(existing.privacyMode);
+    setPinCode(existing.pinCode ?? "");
+  }, [hydrated, editIdParam, getWorldById]);
+
+  // Warn before closing tab with unsaved edits
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isDirty]);
+
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [recordingMic, setRecordingMic] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
@@ -143,31 +221,27 @@ function CreateWizardInner() {
   const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const [errorMsg, setErrorMsg] = useState("");
+  const [publishing, setPublishing] = useState(false);
   const [publishedWorld, setPublishedWorld] = useState<MemoryWorld | null>(null);
   const [copiedShare, setCopiedShare] = useState(false);
 
-  // Sync slot 3D hotspot coordinates whenever user switches map theme in Step 1
   const handleChangeMap = (nextMap: LifeMapId) => {
     setMapId(nextMap);
+    setIsDirty(true);
     const nextTheme = MAP_THEMES[nextMap];
     setSlots((prev) =>
-      nextTheme.hotspotTemplates.map((tpl, idx) => {
-        const existing = prev[idx];
+      prev.map((existing, idx) => {
+        const tpl = nextTheme.hotspotTemplates[idx];
+        const fallbackTpl = nextTheme.hotspotTemplates[idx % nextTheme.hotspotTemplates.length];
         return {
-          id: existing?.id ?? `draft-slot-${idx}`,
+          ...existing,
           slotIndex: idx,
-          hotspotLabel: tpl.hotspotLabel,
-          title: existing?.title ?? `Kenangan ${idx + 1}`,
-          story: existing?.story ?? "",
-          dateLabel: existing?.dateLabel ?? "Hari Istimewa",
-          authorName: existing?.authorName || creatorName || "Aku",
-          imageUrl: existing?.imageUrl ?? PRESET_ART_LIST[idx % PRESET_ART_LIST.length].url,
-          voiceNoteUrl: existing?.voiceNoteUrl,
-          voiceNoteLabel: existing?.voiceNoteLabel,
-          position: tpl.position,
-          rotationY: tpl.rotationY,
-          cameraPos: tpl.cameraPos,
-          cameraTarget: tpl.cameraTarget,
+          hotspotLabel: tpl ? tpl.hotspotLabel : `Halaman Album #${idx + 1}`,
+          mountStyle: tpl ? tpl.mountStyle : "album",
+          position: tpl ? tpl.position : [0, 0.85, 0],
+          rotationY: tpl ? tpl.rotationY : 0,
+          cameraPos: tpl ? tpl.cameraPos : fallbackTpl.cameraPos,
+          cameraTarget: tpl ? tpl.cameraTarget : fallbackTpl.cameraTarget,
         };
       })
     );
@@ -175,35 +249,102 @@ function CreateWizardInner() {
     cozyAudio.playFoley("click");
   };
 
-  // Smart Auto-Decorator: batch upload up to 4 photos into all frames automatically
+  // Multi-photo batch uploader (up to 16 photos!)
   const handleBatchAutoDecorate = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []).slice(0, 4);
+    const files = Array.from(e.target.files ?? []).slice(0, 16);
     if (files.length === 0) return;
     setUploadingPhoto(true);
     setErrorMsg("");
     try {
       const compressedList = await Promise.all(files.map((f) => compressImageClient(f)));
-      setSlots((prev) =>
-        prev.map((slot, idx) => {
-          const item = compressedList[idx];
-          if (!item) return slot;
-          const rawName = files[idx].name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ");
-          return {
-            ...slot,
-            imageUrl: item.dataUrl,
-            title:
-              rawName.length > 2 && rawName.length < 40
-                ? rawName.charAt(0).toUpperCase() + rawName.slice(1)
-                : slot.title,
-          };
-        })
-      );
+      const theme = MAP_THEMES[mapId];
+      const totalCount = Math.max(slots.length, compressedList.length);
+
+      const nextSlots: MemorySlot[] = Array.from({ length: totalCount }, (_, idx) => {
+        const prevSlot = slots[idx];
+        const tpl = theme.hotspotTemplates[idx];
+        const fallbackTpl = theme.hotspotTemplates[idx % theme.hotspotTemplates.length];
+        const uploaded = compressedList[idx];
+        const rawName = files[idx]?.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ") ?? "";
+
+        return {
+          id: prevSlot?.id ?? `draft-slot-${idx}-${Date.now()}`,
+          slotIndex: idx,
+          hotspotLabel: tpl ? tpl.hotspotLabel : `Halaman Album #${idx + 1}`,
+          mountStyle: tpl ? tpl.mountStyle : "album",
+          title:
+            uploaded && rawName.length > 2 && rawName.length < 40
+              ? rawName.charAt(0).toUpperCase() + rawName.slice(1)
+              : prevSlot?.title ?? `Kenangan ${idx + 1}`,
+          story: prevSlot?.story ?? "Momen indah yang diabadikan di sini.",
+          dateLabel:
+            prevSlot?.dateLabel ??
+            new Intl.DateTimeFormat("id-ID", {
+              day: "numeric",
+              month: "long",
+              year: "numeric",
+            }).format(new Date()),
+          authorName: creatorName || "Aku",
+          imageUrl: uploaded
+            ? uploaded.dataUrl
+            : prevSlot?.imageUrl ?? PRESET_ART_LIST[idx % PRESET_ART_LIST.length].url,
+          voiceNoteUrl: prevSlot?.voiceNoteUrl,
+          voiceNoteLabel: prevSlot?.voiceNoteLabel,
+          position: tpl ? tpl.position : [0, 0.85, 0],
+          rotationY: tpl ? tpl.rotationY : 0,
+          cameraPos: tpl ? tpl.cameraPos : fallbackTpl.cameraPos,
+          cameraTarget: tpl ? tpl.cameraTarget : fallbackTpl.cameraTarget,
+        };
+      });
+
+      setSlots(nextSlots);
+      setIsDirty(true);
       cozyAudio.playFoley("chime");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Gagal menata foto otomatis.");
     } finally {
       setUploadingPhoto(false);
     }
+  };
+
+  const handleAddExtraMemorySlot = () => {
+    if (slots.length >= 16) return;
+    const theme = MAP_THEMES[mapId];
+    const idx = slots.length;
+    const fallbackTpl = theme.hotspotTemplates[idx % theme.hotspotTemplates.length];
+    const newSlot: MemorySlot = {
+      id: `draft-slot-${idx}-${Date.now()}`,
+      slotIndex: idx,
+      hotspotLabel: `Halaman Album #${idx + 1}`,
+      mountStyle: "album",
+      title: `Kenangan Tambahan #${idx + 1}`,
+      story: "",
+      dateLabel: new Intl.DateTimeFormat("id-ID", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      }).format(new Date()),
+      authorName: creatorName || "Aku",
+      imageUrl: PRESET_ART_LIST[idx % PRESET_ART_LIST.length].url,
+      position: [0, 0.85, 0],
+      rotationY: 0,
+      cameraPos: fallbackTpl.cameraPos,
+      cameraTarget: fallbackTpl.cameraTarget,
+    };
+    setSlots([...slots, newSlot]);
+    setActiveSlotIdx(idx);
+    setIsDirty(true);
+    cozyAudio.playFoley("paper");
+  };
+
+  const handleRemoveExtraSlot = (idxToRemove: number) => {
+    if (slots.length <= 4) return;
+    const reindexed = slots
+      .filter((_, i) => i !== idxToRemove)
+      .map((s, newIdx) => ({ ...s, slotIndex: newIdx }));
+    setSlots(reindexed);
+    setActiveSlotIdx(Math.max(0, idxToRemove - 1));
+    setIsDirty(true);
   };
 
   const handleSingleSlotPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -218,6 +359,7 @@ function CreateWizardInner() {
           idx === activeSlotIdx ? { ...s, imageUrl: compressed.dataUrl } : s
         )
       );
+      setIsDirty(true);
       cozyAudio.playFoley("paper");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Gagal mengunggah foto.");
@@ -244,7 +386,6 @@ function CreateWizardInner() {
       !navigator.mediaDevices?.getUserMedia ||
       typeof window.MediaRecorder === "undefined"
     ) {
-      // Fallback: attach warm music-box voice greeting note so user isn't blocked on devices without mic
       setSlots((prev) =>
         prev.map((s, idx) =>
           idx === activeSlotIdx
@@ -253,7 +394,7 @@ function CreateWizardInner() {
         )
       );
       setErrorMsg(
-        "Browser ini tidak mengizinkan mikrofon langsung; nada kotak musik hangat otomatis dilampirkan pada bingkai ini."
+        "Browser ini tidak mengizinkan mikrofon langsung; nada kotak musik hangat otomatis dilampirkan."
       );
       return;
     }
@@ -286,6 +427,7 @@ function CreateWizardInner() {
                 : s
             )
           );
+          setIsDirty(true);
         };
         reader.readAsDataURL(blob);
       };
@@ -328,9 +470,9 @@ function CreateWizardInner() {
       : new Date(parsedUnlock).toISOString();
 
     return {
-      id: "draft-preview",
-      slug: "draft-preview",
-      title: title.trim() || "Pulau Kenangan Baru",
+      id: editingWorldId || "draft-preview",
+      slug: editingWorldId || "draft-preview",
+      title: title.trim() || "Dunia Kenangan Baru",
       subtitle: subtitle.trim() || MAP_THEMES[mapId].tagline,
       creatorName: creatorName.trim() || "Sahabat",
       mapId,
@@ -340,6 +482,9 @@ function CreateWizardInner() {
       giftWrapEnabled,
       sharedWorldEnabled,
       melodyId,
+      lightingMood,
+      avatar,
+      decorProps,
       candlesLit: mapId === "birthday-bakery",
       memories: slots.map((s) => ({
         ...s,
@@ -355,13 +500,13 @@ function CreateWizardInner() {
       portal: {
         enabled: portalEnabled,
         targetWorldId: portalTargetId,
-        portalLabel: portalLabel.trim() || "Menuju Pulau Berikutnya",
+        portalLabel: portalLabel.trim() || "Menuju Dunia Berikutnya",
       },
       lanterns: [
         {
           id: "preview-lantern",
           senderName: creatorName.trim() || "Pemilik",
-          message: "Selamat datang di pulau kenangan ini!",
+          message: "Selamat datang di ruangan kenangan ini!",
           createdAt: "Hari ini",
           colorHex: "#F2C96B",
         },
@@ -370,13 +515,14 @@ function CreateWizardInner() {
         {
           id: "owner-collab",
           name: creatorName.trim() || "Pemilik",
-          coatColor: MAP_THEMES[mapId].palette.accent,
+          coatColor: avatar.coatColor,
           role: "Pemilik",
         },
       ],
       createdAt: new Date().toISOString(),
     };
   }, [
+    editingWorldId,
     title,
     subtitle,
     creatorName,
@@ -386,6 +532,9 @@ function CreateWizardInner() {
     giftWrapEnabled,
     sharedWorldEnabled,
     melodyId,
+    lightingMood,
+    avatar,
+    decorProps,
     slots,
     capsuleEnabled,
     capsuleUnlockLocal,
@@ -397,25 +546,27 @@ function CreateWizardInner() {
     portalLabel,
   ]);
 
-  const handlePublish = () => {
+  const handlePublish = async () => {
     setErrorMsg("");
     if (!title.trim()) {
-      setErrorMsg("Berikan judul untuk pulaumu terlebih dahulu pada Langkah 1.");
+      setErrorMsg("Berikan judul untuk duniamu terlebih dahulu pada Langkah 1.");
       setStep(1);
       return;
     }
     const cleanPin = sanitizePinCode(pinCode);
     if (privacyMode === "pin_locked" && cleanPin.length < 4) {
-      setErrorMsg("Untuk mengunci pulau dengan PIN, masukkan minimal 4 angka (misal 1402).");
+      setErrorMsg("Untuk mengunci dunia dengan PIN, masukkan minimal 4 angka (misal 1402).");
       return;
     }
 
+    setPublishing(true);
     const slugBase = title
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .slice(0, 28);
-    const uniqueId = `${slugBase || "pulau"}-${Date.now().toString(36).slice(-4)}`;
+    const uniqueId =
+      editingWorldId || `${slugBase || "ruang"}-${Date.now().toString(36).slice(-4)}`;
 
     const finalWorld: MemoryWorld = {
       ...draftWorld,
@@ -423,7 +574,9 @@ function CreateWizardInner() {
       slug: uniqueId,
     };
 
-    saveWorld(finalWorld);
+    await saveWorld(finalWorld);
+    setIsDirty(false);
+    setPublishing(false);
     cozyAudio.playFoley("chime");
     setPublishedWorld(finalWorld);
   };
@@ -433,6 +586,13 @@ function CreateWizardInner() {
     void userWorlds;
     return getAllWorlds();
   }, [getAllWorlds, userWorlds]);
+
+  const toggleDecorProp = (propId: DecorPropId) => {
+    setIsDirty(true);
+    setDecorProps((prev) =>
+      prev.includes(propId) ? prev.filter((p) => p !== propId) : [...prev, propId]
+    );
+  };
 
   if (publishedWorld) {
     const { token } = serializeWorldForUrl(publishedWorld);
@@ -445,31 +605,31 @@ function CreateWizardInner() {
             <CheckBadgeIcon size={28} />
           </span>
           <div className="space-y-1.5">
-            <p className="text-xs font-semibold text-[#4E9A76]">Pulau 3D Berhasil Diterbitkan</p>
+            <p className="text-xs font-semibold text-[#4E9A76]">
+              {editingWorldId ? "Perubahan Berhasil Disimpan" : "Dunia 3D Berhasil Diterbitkan"}
+            </p>
             <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#2A2730]">
               {publishedWorld.title}
             </h1>
             <p className="text-sm text-[#655E6E]">
-              Dunia kenanganmu sudah siap dikunjungi dan dibagikan lewat WhatsApp atau Instagram tanpa perlu mengunduh aplikasi.
+              Tersimpan di server & siap dibagikan lewat WhatsApp atau Instagram tanpa mengunduh aplikasi.
             </p>
           </div>
 
           <div className="mv-stamp-card p-4 text-left space-y-2 text-xs text-[#4A4453]">
             <div className="flex justify-between">
-              <span className="text-[#7A7384]">Tema Pulau:</span>
+              <span className="text-[#7A7384]">Ruangan / Taman:</span>
               <strong className="text-[#2A2730]">{MAP_THEMES[publishedWorld.mapId].name}</strong>
             </div>
-            <div className="flex justify-between">
-              <span className="text-[#7A7384]">Mode Kado Kejutan:</span>
-              <strong className="text-[#2A2730]">
-                {publishedWorld.giftWrapEnabled ? "Aktif (Kotak Kado Berpita)" : "Langsung Terbuka"}
-              </strong>
+            <div className="flex justify-between tabular-nums">
+              <span className="text-[#7A7384]">Jumlah Kenangan:</span>
+              <strong className="text-[#2A2730]">{publishedWorld.memories.length} foto & cerita</strong>
             </div>
             <div className="flex justify-between">
               <span className="text-[#7A7384]">Keamanan Akses:</span>
               <strong className="text-[#2A2730]">
                 {publishedWorld.privacyMode === "pin_locked"
-                  ? `Terkunci PIN (${publishedWorld.pinCode})`
+                  ? `Terkunci PIN Server (${publishedWorld.pinCode})`
                   : "Tautan Pribadi (Unlisted)"}
               </strong>
             </div>
@@ -488,7 +648,7 @@ function CreateWizardInner() {
                   await navigator.clipboard.writeText(fullUrl);
                   setCopiedShare(true);
                 } catch {
-                  window.prompt("Salin tautan pulaumu:", fullUrl);
+                  window.prompt("Salin tautan duniamu:", fullUrl);
                 }
               }}
               className="mv-btn-secondary flex-1 py-2.5 px-4 text-sm"
@@ -502,7 +662,7 @@ function CreateWizardInner() {
               onClick={() => router.push(sharePath)}
               className="mv-btn-primary flex-1 py-2.5 px-4 text-sm"
             >
-              <span>Masuk ke Pulau 3D</span>
+              <span>Masuk ke Dunia 3D</span>
               <ChevronRightIcon size={16} />
             </button>
           </div>
@@ -512,7 +672,7 @@ function CreateWizardInner() {
             onClick={() => setPublishedWorld(null)}
             className="text-xs text-[#686272] hover:underline cursor-pointer"
           >
-            Kembali mengedit pulau ini
+            Kembali mengedit dunia ini
           </button>
         </div>
       </main>
@@ -521,22 +681,23 @@ function CreateWizardInner() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FBF9F3]">
-      {/* Builder Top Header */}
       <header className="border-b border-[#E5DDD0] bg-[#FFFDF9] px-4 sm:px-6 h-15 flex items-center justify-between gap-3">
-        <Link href="/" className="flex items-center gap-2">
+        <Link
+          href="/"
+          className="flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F] rounded-lg"
+        >
           <IslandLogoIcon size={22} />
           <span className="font-display text-lg font-semibold text-[#2A2730]">MemoryVerse</span>
           <span className="hidden sm:inline text-xs text-[#7A7384] border-l border-[#E5DDD0] pl-2.5 ml-1">
-            Meja Rakit Pulau (3 Langkah Mudah)
+            {editingWorldId ? "Edit Dunia Kenangan" : "Meja Rakit Dunia (3 Langkah)"}
           </span>
         </Link>
 
-        {/* Step Indicator */}
         <div className="flex items-center gap-1.5 text-xs font-semibold">
           {[
-            { num: 1 as const, label: "1. Pilih Pulau" },
-            { num: 2 as const, label: "2. Tempel Foto" },
-            { num: 3 as const, label: "3. Kapsul & Kado" },
+            { num: 1 as const, label: "1. Ruang & Avatar" },
+            { num: 2 as const, label: `2. Foto (${slots.length})` },
+            { num: 3 as const, label: "3. Kapsul & Dekor" },
           ].map((item) => (
             <button
               key={item.num}
@@ -544,7 +705,9 @@ function CreateWizardInner() {
               onClick={() => {
                 setStep(item.num);
                 setFocusTarget(
-                  item.num === 2 ? { kind: "slot", slotIndex: activeSlotIdx } : { kind: "overview" }
+                  item.num === 2 && activeSlotIdx < 4
+                    ? { kind: "slot", slotIndex: activeSlotIdx }
+                    : { kind: "overview" }
                 );
               }}
               className={`px-3 py-1.5 rounded-full border transition-colors cursor-pointer ${
@@ -559,35 +722,31 @@ function CreateWizardInner() {
         </div>
       </header>
 
-      {/* Main Split Workspace */}
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 max-w-7xl w-full mx-auto p-4 sm:p-6 gap-6">
-        {/* Left: Tactile Step Form */}
         <section className="lg:col-span-5 mv-paper-sheet p-5 sm:p-6 flex flex-col justify-between order-2 lg:order-1">
-          <div className="space-y-5">
+          <div className="space-y-4">
             {step === 1 && (
               <>
                 <div>
                   <h1 className="font-display text-2xl font-semibold text-[#2A2730]">
-                    Pilih pulau sesuai babak hidupmu
+                    Pilih ruangan, suasana & karaktermu
                   </h1>
                   <p className="text-xs text-[#655E6E] mt-1">
-                    Tidak perlu mengatur objek tiga dimensi secara rumit. Pilih suasana pulau, lalu beri judul cerita.
+                    Pilih ruangan interior atau halaman taman, sesuaikan pencahayaan waktu, dan dandani karakter Chibi-mu.
                   </p>
                 </div>
 
-                {/* Smart Auto-Decorator */}
+                {/* Smart Auto-Decorator up to 16 photos */}
                 <div className="mv-stamp-card p-3.5 bg-[#FDFBF6] flex items-center justify-between gap-3">
                   <div className="text-xs">
-                    <strong className="block text-[#2A2730]">
-                      Penata Otomatis (Hemat Waktu)
-                    </strong>
+                    <strong className="block text-[#2A2730]">Penata Otomatis (Hingga 16 Foto)</strong>
                     <span className="text-[#686272]">
-                      Pilih hingga 4 foto sekaligus dari HP—otomatis masuk ke semua bingkai pulau!
+                      Pilih banyak foto sekaligus dari HP—otomatis masuk ke bingkai & album cerita!
                     </span>
                   </div>
                   <label className="mv-btn-secondary px-3 py-1.5 text-xs shrink-0">
                     <PlusFrameIcon size={14} />
-                    <span>{uploadingPhoto ? "Menata..." : "Pilih Foto"}</span>
+                    <span>{uploadingPhoto ? "Menata…" : "Pilih Foto"}</span>
                     <input
                       type="file"
                       accept="image/*"
@@ -598,81 +757,167 @@ function CreateWizardInner() {
                   </label>
                 </div>
 
-                <div className="space-y-2">
-                  <label className="block text-xs font-semibold text-[#4A4453]">
-                    Tema Pulau Kehidupan
-                  </label>
-                  <div className="grid grid-cols-1 gap-2 max-h-56 overflow-y-auto pr-1">
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-semibold text-[#4A4453]">
+                    Tema Ruangan / Halaman
+                  </span>
+                  <div className="grid grid-cols-1 gap-2 max-h-44 overflow-y-auto pr-1">
                     {LIFE_MAP_LIST.map((m) => (
                       <button
                         key={m.id}
                         type="button"
                         onClick={() => handleChangeMap(m.id)}
-                        className={`text-left p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                        className={`text-left p-2.5 rounded-2xl border transition-colors cursor-pointer flex items-center justify-between gap-3 ${
                           mapId === m.id
                             ? "bg-[#FBEEF1] border-[#D85A7F] shadow-[0_2px_0_0_#D85A7F]"
                             : "bg-[#FBF9F3] border-[#E5DDD0] hover:bg-[#F4EFE4]"
                         }`}
                       >
-                        <div>
-                          <div className="font-display text-sm font-semibold text-[#2A2730]">
+                        <div className="min-w-0">
+                          <div className="font-display text-sm font-semibold text-[#2A2730] truncate">
                             {m.name}{" "}
                             <span className="font-sans font-normal text-xs text-[#686272]">
                               ({m.periodLabel})
                             </span>
                           </div>
-                          <p className="text-[11px] text-[#655E6E] mt-0.5 line-clamp-1">
-                            {m.tagline}
-                          </p>
                         </div>
                         <span
-                          className="w-5 h-5 rounded-full shrink-0 border border-[#2A2730]/20"
-                          style={{ backgroundColor: m.palette.grassTop }}
+                          className="w-4 h-4 rounded-full shrink-0 border border-[#2A2730]/20"
+                          style={{ backgroundColor: m.palette.accent }}
                         />
                       </button>
                     ))}
                   </div>
                 </div>
 
-                <div className="space-y-3">
+                {/* Lighting Mood + Quick Chibi Customizer */}
+                <div className="p-3 rounded-2xl border border-[#E5DDD0] bg-[#FBF9F3] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#2A2730]">Suasana Waktu:</span>
+                    <div className="inline-flex rounded-full bg-white border border-[#D8CEBE] p-0.5 text-[11px] font-semibold">
+                      {(
+                        [
+                          { id: "morning", label: "Pagi" },
+                          { id: "sunset", label: "Senja" },
+                          { id: "night", label: "Malam" },
+                        ] as Array<{ id: LightingMood; label: string }>
+                      ).map((lm) => (
+                        <button
+                          key={lm.id}
+                          type="button"
+                          onClick={() => {
+                            setLightingMood(lm.id);
+                            setIsDirty(true);
+                          }}
+                          className={`px-2.5 py-0.5 rounded-full cursor-pointer ${
+                            lightingMood === lm.id
+                              ? "bg-[#2A2730] text-white"
+                              : "text-[#554E5E]"
+                          }`}
+                        >
+                          {lm.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[#ECE5D8]">
+                    <div>
+                      <label htmlFor="avatar-hair" className="block text-[11px] font-semibold text-[#655E6E] mb-0.5">
+                        Rambut Karakter
+                      </label>
+                      <select
+                        id="avatar-hair"
+                        value={avatar.hairStyle}
+                        onChange={(e) => {
+                          setAvatar({ ...avatar, hairStyle: e.target.value as HairStyleId });
+                          setIsDirty(true);
+                        }}
+                        className="w-full rounded-lg border border-[#D8CEBE] bg-white px-2 py-1 text-xs text-[#2A2730]"
+                      >
+                        <option value="bob">Bob Poni</option>
+                        <option value="ponytail">Kuncir Kuda</option>
+                        <option value="short-tuft">Pendek Jambul</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="avatar-acc" className="block text-[11px] font-semibold text-[#655E6E] mb-0.5">
+                        Aksesori Kepala
+                      </label>
+                      <select
+                        id="avatar-acc"
+                        value={avatar.accessory}
+                        onChange={(e) => {
+                          setAvatar({
+                            ...avatar,
+                            accessory: e.target.value as AvatarAccessoryId,
+                          });
+                          setIsDirty(true);
+                        }}
+                        className="w-full rounded-lg border border-[#D8CEBE] bg-white px-2 py-1 text-xs text-[#2A2730]"
+                      >
+                        <option value="beret">Topi Baret</option>
+                        <option value="bow">Pita Manis</option>
+                        <option value="glasses">Kacamata Bulat</option>
+                        <option value="none">Tanpa Topi</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
                   <div>
-                    <label className="block text-xs font-semibold text-[#4A4453] mb-1">
+                    <label htmlFor="world-title" className="block text-xs font-semibold text-[#4A4453] mb-1">
                       Judul Dunia Kenangan
                     </label>
                     <input
+                      id="world-title"
+                      name="worldTitle"
                       type="text"
+                      autoComplete="off"
                       value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      placeholder="Contoh: Kejutan Ulang Tahun Ke-25 Dinda"
+                      onChange={(e) => {
+                        setTitle(e.target.value);
+                        setIsDirty(true);
+                      }}
+                      placeholder="Contoh: Kejutan Ulang Tahun Ke-25 Dinda…"
                       maxLength={80}
-                      className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3.5 py-2 text-sm focus:outline-none focus:border-[#D85A7F]"
+                      className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3.5 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
                     />
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
-                      <label className="block text-xs font-semibold text-[#4A4453] mb-1">
+                      <label htmlFor="creator-name" className="block text-xs font-semibold text-[#4A4453] mb-1">
                         Nama Pembuat / Pengirim
                       </label>
                       <input
+                        id="creator-name"
+                        name="creatorName"
                         type="text"
+                        autoComplete="name"
                         value={creatorName}
-                        onChange={(e) => setCreatorName(e.target.value)}
+                        onChange={(e) => {
+                          setCreatorName(e.target.value);
+                          setIsDirty(true);
+                        }}
                         maxLength={50}
-                        className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3.5 py-2 text-sm focus:outline-none focus:border-[#D85A7F]"
+                        className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3.5 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-[#4A4453] mb-1">
+                      <label htmlFor="melody-select" className="block text-xs font-semibold text-[#4A4453] mb-1">
                         Lagu Kotak Musik
                       </label>
                       <select
+                        id="melody-select"
                         value={melodyId}
                         onChange={(e) => {
                           const next = e.target.value as MelodyId;
                           setMelodyId(next);
+                          setIsDirty(true);
                           cozyAudio.startAmbience(next);
                         }}
-                        className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3 py-2 text-sm focus:outline-none focus:border-[#D85A7F]"
+                        className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3 py-2 text-sm text-[#2A2730] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
                       >
                         <option value="music-box-dawn">Embun Pagi (Ceria)</option>
                         <option value="meadow-waltz">Senja Taman (Romantis)</option>
@@ -681,52 +926,65 @@ function CreateWizardInner() {
                       </select>
                     </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-[#4A4453] mb-1">
-                      Kalimat Sambutan Singkat
-                    </label>
-                    <input
-                      type="text"
-                      value={subtitle}
-                      onChange={(e) => setSubtitle(e.target.value)}
-                      maxLength={140}
-                      className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3.5 py-2 text-sm focus:outline-none focus:border-[#D85A7F]"
-                    />
-                  </div>
                 </div>
               </>
             )}
 
             {step === 2 && activeSlot && (
               <>
-                <div>
-                  <h2 className="font-display text-2xl font-semibold text-[#2A2730]">
-                    Tempel foto & cerita di setiap sudut
-                  </h2>
-                  <p className="text-xs text-[#655E6E] mt-1">
-                    Ketuk nomor bingkai di bawah. Kamera di samping otomatis menyorot letak bingkai tersebut di pulau.
-                  </p>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-2xl font-semibold text-[#2A2730]">
+                      Tempel foto, cerita & suara
+                    </h2>
+                    <p className="text-xs text-[#655E6E] mt-0.5">
+                      Bingkai #1–#4 tampil di dinding/easel ruangan; halaman #5 ke atas tersimpan di urutan tur album.
+                    </p>
+                  </div>
+                  {slots.length < 16 && (
+                    <button
+                      type="button"
+                      onClick={handleAddExtraMemorySlot}
+                      className="mv-btn-secondary px-3 py-1.5 text-xs shrink-0"
+                    >
+                      <PlusFrameIcon size={14} />
+                      <span>Tambah Foto</span>
+                    </button>
+                  )}
                 </div>
 
-                {/* Slot selector pills */}
-                <div className="grid grid-cols-4 gap-2">
+                {/* Scrollable multi-slot pills */}
+                <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-1">
                   {slots.map((s, idx) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveSlotIdx(idx);
-                        setFocusTarget({ kind: "slot", slotIndex: idx });
-                        cozyAudio.playFoley("paper");
-                      }}
-                      className={`py-2 px-2 rounded-xl border text-xs font-semibold cursor-pointer ${
-                        activeSlotIdx === idx
-                          ? "bg-[#D85A7F] text-white border-[#9E3353]"
-                          : "bg-[#FBF9F3] text-[#4A4453] border-[#E5DDD0]"
-                      }`}
-                    >
-                      Bingkai #{idx + 1}
-                    </button>
+                    <div key={s.id} className="inline-flex items-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSlotIdx(idx);
+                          setFocusTarget(
+                            idx < 4 ? { kind: "slot", slotIndex: idx } : { kind: "overview" }
+                          );
+                          cozyAudio.playFoley("paper");
+                        }}
+                        className={`py-1.5 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer tabular-nums ${
+                          activeSlotIdx === idx
+                            ? "bg-[#D85A7F] text-white border-[#9E3353]"
+                            : "bg-[#FBF9F3] text-[#4A4453] border-[#E5DDD0]"
+                        }`}
+                      >
+                        #{idx + 1}
+                      </button>
+                      {idx >= 4 && activeSlotIdx === idx && (
+                        <button
+                          type="button"
+                          aria-label={`Hapus kenangan nomor ${idx + 1}`}
+                          onClick={() => handleRemoveExtraSlot(idx)}
+                          className="ml-0.5 p-1 text-[#B83B5E] hover:bg-[#FBEEF1] rounded-full cursor-pointer"
+                        >
+                          <CloseCrossIcon size={13} />
+                        </button>
+                      )}
+                    </div>
                   ))}
                 </div>
 
@@ -735,6 +993,8 @@ function CreateWizardInner() {
                     <img
                       src={activeSlot.imageUrl}
                       alt={activeSlot.title}
+                      width={64}
+                      height={56}
                       className="w-16 h-14 rounded-lg object-cover border border-[#D8CEBE] shrink-0"
                     />
                     <div className="flex-1 min-w-0">
@@ -743,7 +1003,7 @@ function CreateWizardInner() {
                       </p>
                       <label className="inline-flex items-center gap-1.5 mt-1.5 mv-btn-secondary px-3 py-1 text-xs">
                         <PolaroidIcon size={14} />
-                        <span>{uploadingPhoto ? "Memproses..." : "Unggah Foto dari HP"}</span>
+                        <span>{uploadingPhoto ? "Memproses…" : "Unggah Foto dari HP"}</span>
                         <input
                           type="file"
                           accept="image/*"
@@ -754,7 +1014,6 @@ function CreateWizardInner() {
                     </div>
                   </div>
 
-                  {/* Quick gouache artwork picker if user has no photo handy */}
                   <div>
                     <span className="block text-[11px] text-[#7A7384] mb-1">
                       Atau pakai ilustrasi buku cerita:
@@ -764,13 +1023,14 @@ function CreateWizardInner() {
                         <button
                           key={art.label}
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            setIsDirty(true);
                             setSlots((prev) =>
                               prev.map((s, i) =>
                                 i === activeSlotIdx ? { ...s, imageUrl: art.url } : s
                               )
-                            )
-                          }
+                            );
+                          }}
                           className="px-2.5 py-1 rounded-full text-[11px] bg-[#F4EFE4] hover:bg-[#EAE2D3] text-[#4A4453] cursor-pointer"
                         >
                           {art.label}
@@ -781,61 +1041,66 @@ function CreateWizardInner() {
 
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
-                      <label className="block text-xs font-semibold text-[#4A4453] mb-1">
+                      <label htmlFor="slot-title" className="block text-xs font-semibold text-[#4A4453] mb-1">
                         Judul Momen
                       </label>
                       <input
+                        id="slot-title"
                         type="text"
                         value={activeSlot.title}
                         onChange={(e) => {
                           const val = e.target.value;
+                          setIsDirty(true);
                           setSlots((prev) =>
                             prev.map((s, i) => (i === activeSlotIdx ? { ...s, title: val } : s))
                           );
                         }}
                         maxLength={70}
-                        className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3 py-2 text-sm"
+                        className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-[#4A4453] mb-1">
+                      <label htmlFor="slot-date" className="block text-xs font-semibold text-[#4A4453] mb-1">
                         Tanggal Kenangan
                       </label>
                       <input
+                        id="slot-date"
                         type="text"
                         value={activeSlot.dateLabel}
                         onChange={(e) => {
                           const val = e.target.value;
+                          setIsDirty(true);
                           setSlots((prev) =>
                             prev.map((s, i) => (i === activeSlotIdx ? { ...s, dateLabel: val } : s))
                           );
                         }}
-                        placeholder="Misal: 14 Februari 2025"
+                        placeholder="Misal: 14 Februari 2025…"
                         maxLength={35}
-                        className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3 py-2 text-sm"
+                        className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-[#4A4453] mb-1">
+                    <label htmlFor="slot-story" className="block text-xs font-semibold text-[#4A4453] mb-1">
                       Cerita Hangat
                     </label>
                     <textarea
+                      id="slot-story"
                       rows={3}
                       value={activeSlot.story}
                       onChange={(e) => {
                         const val = e.target.value;
+                        setIsDirty(true);
                         setSlots((prev) =>
                           prev.map((s, i) => (i === activeSlotIdx ? { ...s, story: val } : s))
                         );
                       }}
                       maxLength={380}
-                      className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3 py-2 text-sm"
+                      className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
                     />
                   </div>
 
-                  {/* Voice-Attached Memory Recorder */}
                   <div className="flex items-center justify-between gap-2 p-3 rounded-xl border border-[#E5DDD0] bg-[#FBF9F3]">
                     <div className="flex items-center gap-2 text-xs">
                       <CassetteIcon size={16} className="text-[#D85A7F]" />
@@ -847,7 +1112,7 @@ function CreateWizardInner() {
                       <button
                         type="button"
                         onClick={stopMicRecording}
-                        className="mv-btn-primary px-3 py-1 text-xs"
+                        className="mv-btn-primary px-3 py-1 text-xs tabular-nums"
                       >
                         Selesai ({recordSeconds} dtk)
                       </button>
@@ -870,11 +1135,37 @@ function CreateWizardInner() {
               <>
                 <div>
                   <h2 className="font-display text-2xl font-semibold text-[#2A2730]">
-                    Kapsul waktu, portal & bungkus kado
+                    Dekorasi ekstra, kapsul waktu & portal
                   </h2>
                   <p className="text-xs text-[#655E6E] mt-1">
-                    Tambahkan kejutan yang membuat pulaumu terasa hidup saat dibuka orang tersayang.
+                    Tambahkan stiker perabot 3D serta kunci pesan masa depan di dalam Time Capsule.
                   </p>
+                </div>
+
+                {/* Selectable 3D Cozy Decor Stickers */}
+                <div className="p-3 rounded-2xl border border-[#E5DDD0] bg-[#FBF9F3] space-y-2">
+                  <span className="block text-xs font-semibold text-[#2A2730]">
+                    Dekorasi Tambahan di Dalam Ruangan
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {DECOR_OPTIONS.map((opt) => {
+                      const active = decorProps.includes(opt.id);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => toggleDecorProp(opt.id)}
+                          className={`px-3 py-1 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
+                            active
+                              ? "bg-[#EEF4EC] text-[#2E664B] border-[#4E9A76]"
+                              : "bg-white text-[#655E6E] border-[#D8CEBE]"
+                          }`}
+                        >
+                          {active ? `✓ ${opt.label}` : `+ ${opt.label}`}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Time Capsule Config */}
@@ -882,13 +1173,14 @@ function CreateWizardInner() {
                   <label className="flex items-center justify-between cursor-pointer">
                     <span className="flex items-center gap-2 text-xs font-semibold text-[#2A2730]">
                       <TimeCapsuleIcon size={16} className="text-[#B88428]" />
-                      <span>Aktifkan Time Capsule (Surat Terkunci Waktu)</span>
+                      <span>Aktifkan Time Capsule (Disegel Server)</span>
                     </span>
                     <input
                       type="checkbox"
                       checked={capsuleEnabled}
                       onChange={(e) => {
                         setCapsuleEnabled(e.target.checked);
+                        setIsDirty(true);
                         if (e.target.checked) setFocusTarget({ kind: "capsule" });
                       }}
                       className="accent-[#D85A7F]"
@@ -898,24 +1190,32 @@ function CreateWizardInner() {
                     <div className="space-y-2 pt-1">
                       <div className="grid grid-cols-2 gap-2">
                         <div>
-                          <label className="block text-[11px] font-semibold text-[#655E6E] mb-0.5">
+                          <label htmlFor="cap-date" className="block text-[11px] font-semibold text-[#655E6E] mb-0.5">
                             Tanggal & Jam Buka
                           </label>
                           <input
+                            id="cap-date"
                             type="datetime-local"
                             value={capsuleUnlockLocal}
-                            onChange={(e) => setCapsuleUnlockLocal(e.target.value)}
+                            onChange={(e) => {
+                              setCapsuleUnlockLocal(e.target.value);
+                              setIsDirty(true);
+                            }}
                             className="w-full rounded-lg border border-[#D8CEBE] bg-white px-2.5 py-1.5 text-xs"
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-semibold text-[#655E6E] mb-0.5">
+                          <label htmlFor="cap-rec" className="block text-[11px] font-semibold text-[#655E6E] mb-0.5">
                             Untuk Siapa
                           </label>
                           <input
+                            id="cap-rec"
                             type="text"
                             value={capsuleRecipient}
-                            onChange={(e) => setCapsuleRecipient(e.target.value)}
+                            onChange={(e) => {
+                              setCapsuleRecipient(e.target.value);
+                              setIsDirty(true);
+                            }}
                             maxLength={50}
                             className="w-full rounded-lg border border-[#D8CEBE] bg-white px-2.5 py-1.5 text-xs"
                           />
@@ -923,9 +1223,13 @@ function CreateWizardInner() {
                       </div>
                       <textarea
                         rows={2}
+                        aria-label="Isi surat rahasia kapsul waktu"
                         value={capsuleSecret}
-                        onChange={(e) => setCapsuleSecret(e.target.value)}
-                        placeholder="Isi surat rahasia yang baru muncul setelah tanggal di atas tercapai..."
+                        onChange={(e) => {
+                          setCapsuleSecret(e.target.value);
+                          setIsDirty(true);
+                        }}
+                        placeholder="Isi surat rahasia yang baru muncul setelah tanggal di atas tercapai…"
                         maxLength={450}
                         className="w-full rounded-lg border border-[#D8CEBE] bg-white px-2.5 py-1.5 text-xs"
                       />
@@ -938,25 +1242,32 @@ function CreateWizardInner() {
                   <label className="flex items-center justify-between cursor-pointer">
                     <span className="flex items-center gap-2 text-xs font-semibold text-[#2A2730]">
                       <PortalArchIcon size={16} className="text-[#4E9A76]" />
-                      <span>Hubungkan Memory Portal ke Babak Hidup Lain</span>
+                      <span>Pintu Memory Portal ke Babak Hidup Lain</span>
                     </span>
                     <input
                       type="checkbox"
                       checked={portalEnabled}
-                      onChange={(e) => setPortalEnabled(e.target.checked)}
+                      onChange={(e) => {
+                        setPortalEnabled(e.target.checked);
+                        setIsDirty(true);
+                      }}
                       className="accent-[#D85A7F]"
                     />
                   </label>
                   {portalEnabled && (
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <div>
-                        <label className="block text-[11px] font-semibold text-[#655E6E] mb-0.5">
-                          Pulau Tujuan Portal
+                        <label htmlFor="portal-target" className="block text-[11px] font-semibold text-[#655E6E] mb-0.5">
+                          Dunia Tujuan Portal
                         </label>
                         <select
+                          id="portal-target"
                           value={portalTargetId}
-                          onChange={(e) => setPortalTargetId(e.target.value)}
-                          className="w-full rounded-lg border border-[#D8CEBE] bg-white px-2 py-1.5 text-xs"
+                          onChange={(e) => {
+                            setPortalTargetId(e.target.value);
+                            setIsDirty(true);
+                          }}
+                          className="w-full rounded-lg border border-[#D8CEBE] bg-white px-2 py-1.5 text-xs text-[#2A2730]"
                         >
                           {availablePortalWorlds.map((w) => (
                             <option key={w.id} value={w.id}>
@@ -966,13 +1277,17 @@ function CreateWizardInner() {
                         </select>
                       </div>
                       <div>
-                        <label className="block text-[11px] font-semibold text-[#655E6E] mb-0.5">
-                          Tulisan di Atas Gerbang
+                        <label htmlFor="portal-label" className="block text-[11px] font-semibold text-[#655E6E] mb-0.5">
+                          Tulisan Pintu
                         </label>
                         <input
+                          id="portal-label"
                           type="text"
                           value={portalLabel}
-                          onChange={(e) => setPortalLabel(e.target.value)}
+                          onChange={(e) => {
+                            setPortalLabel(e.target.value);
+                            setIsDirty(true);
+                          }}
                           maxLength={45}
                           className="w-full rounded-lg border border-[#D8CEBE] bg-white px-2.5 py-1.5 text-xs"
                         />
@@ -987,7 +1302,10 @@ function CreateWizardInner() {
                     <input
                       type="checkbox"
                       checked={giftWrapEnabled}
-                      onChange={(e) => setGiftWrapEnabled(e.target.checked)}
+                      onChange={(e) => {
+                        setGiftWrapEnabled(e.target.checked);
+                        setIsDirty(true);
+                      }}
                       className="accent-[#D85A7F]"
                     />
                     <span className="text-xs font-medium text-[#2A2730] flex items-center gap-1.5">
@@ -1000,7 +1318,10 @@ function CreateWizardInner() {
                     <input
                       type="checkbox"
                       checked={sharedWorldEnabled}
-                      onChange={(e) => setSharedWorldEnabled(e.target.checked)}
+                      onChange={(e) => {
+                        setSharedWorldEnabled(e.target.checked);
+                        setIsDirty(true);
+                      }}
                       className="accent-[#D85A7F]"
                     />
                     <span className="text-xs font-medium text-[#2A2730] flex items-center gap-1.5">
@@ -1012,14 +1333,18 @@ function CreateWizardInner() {
 
                 <div className="p-3.5 rounded-2xl border border-[#E5DDD0] bg-[#FBF9F3] space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5 text-xs font-semibold text-[#2A2730]">
+                    <label htmlFor="privacy-mode" className="flex items-center gap-1.5 text-xs font-semibold text-[#2A2730]">
                       <LockKeyIcon size={15} />
-                      <span>Pengaturan Privasi Pulau</span>
-                    </span>
+                      <span>Pengaturan Privasi Dunia</span>
+                    </label>
                     <select
+                      id="privacy-mode"
                       value={privacyMode}
-                      onChange={(e) => setPrivacyMode(e.target.value as PrivacyMode)}
-                      className="rounded-lg border border-[#D8CEBE] bg-white px-2.5 py-1 text-xs"
+                      onChange={(e) => {
+                        setPrivacyMode(e.target.value as PrivacyMode);
+                        setIsDirty(true);
+                      }}
+                      className="rounded-lg border border-[#D8CEBE] bg-white px-2.5 py-1 text-xs text-[#2A2730]"
                     >
                       <option value="unlisted">Hanya Pemilik Link</option>
                       <option value="pin_locked">Kunci dengan PIN Angka</option>
@@ -1030,9 +1355,15 @@ function CreateWizardInner() {
                     <input
                       type="text"
                       inputMode="numeric"
+                      aria-label="Kode PIN angka 4 sampai 6 digit"
+                      spellCheck={false}
+                      autoComplete="off"
                       value={pinCode}
-                      onChange={(e) => setPinCode(sanitizePinCode(e.target.value))}
-                      placeholder="Buat PIN 4–6 angka (contoh: 1402)"
+                      onChange={(e) => {
+                        setPinCode(sanitizePinCode(e.target.value));
+                        setIsDirty(true);
+                      }}
+                      placeholder="Buat PIN 4–6 angka (contoh: 1402)…"
                       maxLength={6}
                       className="w-full rounded-lg border border-[#D8CEBE] bg-white px-3 py-1.5 text-xs tracking-widest font-semibold"
                     />
@@ -1042,13 +1373,16 @@ function CreateWizardInner() {
             )}
 
             {errorMsg && (
-              <div className="rounded-xl bg-[#FBEEF1] border border-[#F0C4D1] px-3.5 py-2.5 text-xs text-[#9E3353] font-medium">
+              <div
+                role="alert"
+                aria-live="polite"
+                className="rounded-xl bg-[#FBEEF1] border border-[#F0C4D1] px-3.5 py-2.5 text-xs text-[#9E3353] font-medium"
+              >
                 {errorMsg}
               </div>
             )}
           </div>
 
-          {/* Step Navigation Footer */}
           <div className="flex items-center justify-between gap-3 pt-5 mt-5 border-t border-[#ECE5D8]">
             {step > 1 ? (
               <button
@@ -1057,7 +1391,7 @@ function CreateWizardInner() {
                   const prevStep = (step - 1) as 1 | 2;
                   setStep(prevStep);
                   setFocusTarget(
-                    prevStep === 2
+                    prevStep === 2 && activeSlotIdx < 4
                       ? { kind: "slot", slotIndex: activeSlotIdx }
                       : { kind: "overview" }
                   );
@@ -1080,7 +1414,7 @@ function CreateWizardInner() {
                   const nextStep = (step + 1) as 2 | 3;
                   setStep(nextStep);
                   setFocusTarget(
-                    nextStep === 2
+                    nextStep === 2 && activeSlotIdx < 4
                       ? { kind: "slot", slotIndex: activeSlotIdx }
                       : { kind: "overview" }
                   );
@@ -1093,29 +1427,63 @@ function CreateWizardInner() {
             ) : (
               <button
                 type="button"
+                disabled={publishing}
                 onClick={handlePublish}
                 className="mv-btn-primary px-6 py-2.5 text-sm"
               >
                 <CheckBadgeIcon size={17} />
-                <span>Terbitkan & Bagikan Dunia</span>
+                <span>
+                  {publishing
+                    ? "Menyimpan…"
+                    : editingWorldId
+                    ? "Simpan Perubahan"
+                    : "Terbitkan & Bagikan Dunia"}
+                </span>
               </button>
             )}
           </div>
         </section>
 
-        {/* Right: Live Interactive 3D Diorama Preview */}
-        <section className="lg:col-span-7 h-[360px] sm:h-[460px] lg:h-auto min-h-[360px] mv-paper-sheet overflow-hidden relative order-1 lg:order-2 flex flex-col">
-          <div className="absolute top-3 left-3 right-3 z-10 flex items-center justify-between pointer-events-none">
+        <section className="lg:col-span-7 h-[380px] sm:h-[480px] lg:h-auto min-h-[380px] mv-paper-sheet overflow-hidden relative order-1 lg:order-2 flex flex-col">
+          <div className="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
             <span className="bg-[#FFFDF9]/92 border border-[#E2D9C8] rounded-full px-3 py-1 text-xs font-semibold text-[#2A2730]">
-              Pratinjau Langsung: {MAP_THEMES[mapId].name}
+              Pratinjau: {MAP_THEMES[mapId].name}
             </span>
-            <button
-              type="button"
-              onClick={() => setFocusTarget({ kind: "overview" })}
-              className="pointer-events-auto mv-btn-secondary px-3 py-1 text-[11px]"
-            >
-              Pandangan Penuh
-            </button>
+            <div className="pointer-events-auto flex items-center gap-1.5">
+              <div className="inline-flex rounded-full bg-[#FFFDF9] border border-[#D5CBBD] p-0.5 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFocusTarget({ kind: "overview" });
+                    setPreviewMode("2.5d");
+                  }}
+                  className={`px-2.5 py-0.5 rounded-full cursor-pointer ${
+                    previewMode === "2.5d" ? "bg-[#2A2730] text-white" : "text-[#554E5E]"
+                  }`}
+                >
+                  2.5D
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFocusTarget({ kind: "overview" });
+                    setPreviewMode("3d");
+                  }}
+                  className={`px-2.5 py-0.5 rounded-full cursor-pointer ${
+                    previewMode === "3d" ? "bg-[#2A2730] text-white" : "text-[#554E5E]"
+                  }`}
+                >
+                  3D
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFocusTarget({ kind: "overview" })}
+                className="mv-btn-secondary px-3 py-1 text-[11px]"
+              >
+                Pandangan Penuh
+              </button>
+            </div>
           </div>
 
           <div className="flex-1 w-full h-full">
@@ -1123,7 +1491,9 @@ function CreateWizardInner() {
               world={draftWorld}
               selectedSlotIndex={step === 2 ? activeSlotIdx : null}
               focusTarget={focusTarget}
-              autoRotateIdle={step !== 2}
+              viewMode={previewMode}
+              lightingMoodOverride={lightingMood}
+              enableCharacterControl
               onSelectSlot={(idx) => {
                 setActiveSlotIdx(idx);
                 setStep(2);
@@ -1139,6 +1509,7 @@ function CreateWizardInner() {
               onToggleCassette={() => {
                 cozyAudio.playVoiceNote(activeSlot?.voiceNoteUrl);
               }}
+              onClearFocus={() => setFocusTarget({ kind: "overview" })}
             />
           </div>
         </section>
@@ -1152,7 +1523,7 @@ export default function CreateWorldPage() {
     <Suspense
       fallback={
         <main className="min-h-screen flex items-center justify-center bg-[#FBF9F3] p-6">
-          <p className="font-display text-lg text-[#554E5E]">Menyiapkan meja rakit pulau...</p>
+          <p className="font-display text-lg text-[#554E5E]">Menyiapkan meja rakit dunia…</p>
         </main>
       }
     >

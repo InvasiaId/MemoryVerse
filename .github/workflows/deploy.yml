@@ -40,8 +40,10 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
-      - name: Build static export
-        run: npm run build
+      - name: Build static export (strip Node-only API routes for static Pages bundle)
+        run: |
+          rm -rf src/app/api
+          npm run build
 
       - name: Ensure .nojekyll exists in out/
         run: touch out/.nojekyll

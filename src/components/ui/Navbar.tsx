@@ -12,7 +12,7 @@ export function Navbar() {
       <div className="mx-auto max-w-6xl px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
         <Link
           href="/"
-          className="flex items-center gap-2.5 group focus:outline-none shrink-0"
+          className="flex items-center gap-2.5 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F] rounded-xl shrink-0"
           aria-label="Beranda MemoryVerse"
         >
           <span className="w-9 h-9 rounded-xl bg-[#FFFDF9] border border-[#E2D9C8] shadow-[0_2px_0_0_#E2D9C8] flex items-center justify-center group-hover:-translate-y-0.5 transition-transform">

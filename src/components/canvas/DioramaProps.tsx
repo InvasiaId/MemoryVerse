@@ -6,16 +6,15 @@ import { useFrame } from "@react-three/fiber";
 import { RoundedBox } from "@react-three/drei";
 import {
   CollaboratorSpirit,
+  DecorPropId,
+  EnvironmentKind,
   MemorySlot,
   PortalConnection,
   TimeCapsuleData,
   WishingLantern,
 } from "@/types/memory";
+import { ChibiCharacter3D } from "./ChibiCharacter3D";
 
-/**
- * Loads an image URL (SVG data URI, WebP data URI, or standard URL) into an SRGB Three.js Texture
- * safely without throwing suspense errors on malformed user inputs.
- */
 function useSafePhotoTexture(imageUrl: string): THREE.Texture | null {
   const [texture, setTexture] = useState<THREE.Texture | null>(null);
 
@@ -65,81 +64,295 @@ function useSafePhotoTexture(imageUrl: string): THREE.Texture | null {
   return texture;
 }
 
-export function StratifiedIslandBase({
+/**
+ * Generates subtle wood plank or tile floor texture procedurally on an in-memory canvas
+ * so large 13m x 11m floors look rich, warm, and crafted without external asset weight.
+ */
+function useCraftedFloorTexture(
+  kind: EnvironmentKind,
+  baseHex: string
+): THREE.CanvasTexture | null {
+  const [tex, setTex] = useState<THREE.CanvasTexture | null>(null);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    ctx.fillStyle = baseHex;
+    ctx.fillRect(0, 0, 512, 512);
+
+    if (kind === "indoor-room") {
+      // Warm alternating wood parquet / subtle tile grid lines
+      ctx.strokeStyle = "rgba(74, 52, 36, 0.11)";
+      ctx.lineWidth = 3;
+      const rows = 8;
+      const rowH = 512 / rows;
+      for (let r = 0; r <= rows; r++) {
+        const y = r * rowH;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(512, y);
+        ctx.stroke();
+
+        const offset = (r % 2) * 128;
+        for (let x = offset; x < 512; x += 256) {
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x, y + rowH);
+          ctx.stroke();
+        }
+      }
+    } else if (kind === "hybrid-parlor") {
+      // Soft conservatory limestone grid
+      ctx.strokeStyle = "rgba(120, 98, 78, 0.12)";
+      ctx.lineWidth = 2;
+      for (let i = 0; i <= 512; i += 64) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i, 512);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, i);
+        ctx.lineTo(512, i);
+        ctx.stroke();
+      }
+    } else {
+      // Dappled meadow grass texture
+      ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
+      for (let i = 0; i < 90; i++) {
+        const rx = ((i * 73) % 490) + 10;
+        const ry = ((i * 137) % 490) + 10;
+        ctx.beginPath();
+        ctx.arc(rx, ry, 10 + (i % 8), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    const created = new THREE.CanvasTexture(canvas);
+    created.colorSpace = THREE.SRGBColorSpace;
+    created.wrapS = THREE.RepeatWrapping;
+    created.wrapT = THREE.RepeatWrapping;
+    created.repeat.set(4, 3.5);
+    created.needsUpdate = true;
+    setTex(created);
+
+    return () => {
+      created.dispose();
+    };
+  }, [kind, baseHex]);
+
+  return tex;
+}
+
+export function ArchitecturalStageBase({
+  environmentKind,
+  floorColor,
   grassColor,
   earthColor,
+  wallColor,
+  trimColor,
+  onFloorPointerDown,
+  onFloorPointerUp,
 }: {
+  environmentKind: EnvironmentKind;
+  floorColor: string;
   grassColor: string;
   earthColor: string;
+  wallColor: string;
+  trimColor: string;
+  onFloorPointerDown?: (e: { clientX: number; clientY: number }) => void;
+  onFloorPointerUp?: (
+    point: THREE.Vector3,
+    e: { clientX: number; clientY: number }
+  ) => void;
 }) {
-  const { grassGeo, earthGeo, bottomGeo } = useMemo(() => {
-    const createOrganicShape = (radiusX: number, radiusY: number) => {
-      const shape = new THREE.Shape();
-      const segments = 32;
-      for (let i = 0; i <= segments; i++) {
-        const theta = (i / segments) * Math.PI * 2;
-        const wobble = 1 + 0.055 * Math.sin(theta * 3) + 0.035 * Math.cos(theta * 5);
-        const x = Math.cos(theta) * radiusX * wobble;
-        const y = Math.sin(theta) * radiusY * wobble;
-        if (i === 0) shape.moveTo(x, y);
-        else shape.lineTo(x, y);
-      }
-      shape.closePath();
-      return shape;
-    };
+  const floorTex = useCraftedFloorTexture(
+    environmentKind,
+    environmentKind === "courtyard-pavilion" ? grassColor : floorColor
+  );
 
-    const gGeo = new THREE.ExtrudeGeometry(createOrganicShape(3.65, 3.35), {
-      depth: 0.24,
-      bevelEnabled: true,
-      bevelThickness: 0.14,
-      bevelSize: 0.14,
-      bevelSegments: 5,
-    });
-    gGeo.rotateX(Math.PI / 2);
+  const isIndoor = environmentKind === "indoor-room";
+  const northWallRef = useRef<THREE.Group>(null);
+  const westWallRef = useRef<THREE.Group>(null);
 
-    const eGeo = new THREE.ExtrudeGeometry(createOrganicShape(3.42, 3.12), {
-      depth: 0.52,
-      bevelEnabled: true,
-      bevelThickness: 0.16,
-      bevelSize: 0.14,
-      bevelSegments: 4,
-    });
-    eGeo.rotateX(Math.PI / 2);
+  // Sims-style automatic wall drop when user orbits behind cutaway walls in 3D mode
+  useFrame(({ camera }) => {
+    if (!isIndoor) return;
+    if (northWallRef.current) {
+      const targetScaleY = camera.position.z < -2.2 ? 0.14 : 1.0;
+      northWallRef.current.scale.y = THREE.MathUtils.lerp(
+        northWallRef.current.scale.y,
+        targetScaleY,
+        0.18
+      );
+    }
+    if (westWallRef.current) {
+      const targetScaleY = camera.position.x < -3.0 ? 0.14 : 1.0;
+      westWallRef.current.scale.y = THREE.MathUtils.lerp(
+        westWallRef.current.scale.y,
+        targetScaleY,
+        0.18
+      );
+    }
+  });
 
-    const bGeo = new THREE.ExtrudeGeometry(createOrganicShape(2.65, 2.42), {
-      depth: 0.35,
-      bevelEnabled: true,
-      bevelThickness: 0.18,
-      bevelSize: 0.18,
-      bevelSegments: 4,
-    });
-    bGeo.rotateX(Math.PI / 2);
+  return (
+    <group>
+      {/* Architectural Diorama Plinth Base (y = -0.45..0) */}
+      <RoundedBox
+        args={[13.8, 0.44, 11.8]}
+        radius={0.14}
+        smoothness={4}
+        position={[0, -0.24, 0]}
+        receiveShadow
+        castShadow
+      >
+        <meshStandardMaterial color={earthColor} roughness={0.88} />
+      </RoundedBox>
+      <RoundedBox
+        args={[14.1, 0.14, 12.1]}
+        radius={0.06}
+        position={[0, -0.46, 0]}
+        receiveShadow
+      >
+        <meshStandardMaterial color="#7C563E" roughness={0.92} />
+      </RoundedBox>
 
-    return { grassGeo: gGeo, earthGeo: eGeo, bottomGeo: bGeo };
+      {/* Main Walkable Floor Surface at y = 0 */}
+      <mesh
+        position={[0, 0.005, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        receiveShadow
+        onPointerDown={(e) => {
+          onFloorPointerDown?.({ clientX: e.clientX, clientY: e.clientY });
+        }}
+        onPointerUp={(e) => {
+          e.stopPropagation();
+          onFloorPointerUp?.(e.point, { clientX: e.clientX, clientY: e.clientY });
+        }}
+      >
+        <planeGeometry args={[13.2, 11.2]} />
+        <meshStandardMaterial
+          key={floorTex?.uuid ?? "plain"}
+          color={environmentKind === "courtyard-pavilion" ? grassColor : floorColor}
+          map={floorTex ?? undefined}
+          roughness={0.84}
+        />
+      </mesh>
+
+      {/* Cutaway Dollhouse Room Walls for Indoor Worlds (with Sims-style auto-drop on back orbit) */}
+      {isIndoor && (
+        <group>
+          <group ref={northWallRef}>
+            {/* North Back Wall (z = -5.42) */}
+            <RoundedBox
+              args={[13.3, 3.65, 0.34]}
+              radius={0.06}
+              position={[0, 1.82, -5.42]}
+              castShadow
+              receiveShadow
+            >
+              <meshStandardMaterial color={wallColor} roughness={0.85} />
+            </RoundedBox>
+            {/* North Lower Wainscoting Wood Panel */}
+            <RoundedBox
+              args={[13.1, 1.05, 0.07]}
+              radius={0.02}
+              position={[0, 0.54, -5.23]}
+              receiveShadow
+            >
+              <meshStandardMaterial color={trimColor} roughness={0.78} />
+            </RoundedBox>
+            {/* North White Baseboard Molding */}
+            <RoundedBox args={[13.12, 0.14, 0.09]} radius={0.02} position={[0, 0.08, -5.21]}>
+              <meshStandardMaterial color="#FFFDF9" roughness={0.72} />
+            </RoundedBox>
+            {/* North Top Crown Cap */}
+            <RoundedBox args={[13.36, 0.12, 0.4]} radius={0.03} position={[0, 3.66, -5.42]}>
+              <meshStandardMaterial color={trimColor} roughness={0.75} />
+            </RoundedBox>
+          </group>
+
+          <group ref={westWallRef}>
+            {/* West Left Wall (x = -6.48) */}
+            <RoundedBox
+              args={[0.34, 3.65, 11.4]}
+              radius={0.06}
+              position={[-6.48, 1.82, 0.1]}
+              castShadow
+              receiveShadow
+            >
+              <meshStandardMaterial color={wallColor} roughness={0.85} />
+            </RoundedBox>
+            {/* West Lower Wainscoting Wood Panel */}
+            <RoundedBox
+              args={[0.07, 1.05, 11.1]}
+              radius={0.02}
+              position={[-6.29, 0.54, 0.1]}
+              receiveShadow
+            >
+              <meshStandardMaterial color={trimColor} roughness={0.78} />
+            </RoundedBox>
+            {/* West Baseboard */}
+            <RoundedBox args={[0.09, 0.14, 11.12]} radius={0.02} position={[-6.27, 0.08, 0.1]}>
+              <meshStandardMaterial color="#FFFDF9" roughness={0.72} />
+            </RoundedBox>
+            {/* West Top Crown Cap */}
+            <RoundedBox args={[0.4, 0.12, 11.46]} radius={0.03} position={[-6.48, 3.66, 0.1]}>
+              <meshStandardMaterial color={trimColor} roughness={0.75} />
+            </RoundedBox>
+          </group>
+        </group>
+      )}
+    </group>
+  );
+}
+
+export function PottedPlant3D({
+  position,
+  potColor = "#C97B5A",
+  scale = 1,
+}: {
+  position: [number, number, number];
+  potColor?: string;
+  scale?: number;
+}) {
+  const potGeo = useMemo(() => {
+    const pts = [
+      new THREE.Vector2(0, 0),
+      new THREE.Vector2(0.18, 0),
+      new THREE.Vector2(0.25, 0.36),
+      new THREE.Vector2(0.28, 0.42),
+      new THREE.Vector2(0.22, 0.42),
+      new THREE.Vector2(0.2, 0.34),
+      new THREE.Vector2(0, 0.34),
+    ];
+    return new THREE.LatheGeometry(pts, 18);
   }, []);
 
   return (
-    <group position={[0, 0, 0]}>
-      <mesh geometry={grassGeo} position={[0, 0.42, 0]} receiveShadow castShadow>
-        <meshStandardMaterial color={grassColor} roughness={0.86} metalness={0.02} />
+    <group position={position} scale={scale}>
+      <mesh geometry={potGeo} castShadow receiveShadow>
+        <meshStandardMaterial color={potColor} roughness={0.76} />
       </mesh>
-      <mesh geometry={earthGeo} position={[0, 0.12, 0]} receiveShadow castShadow>
-        <meshStandardMaterial color={earthColor} roughness={0.9} metalness={0.02} />
+      <mesh position={[0, 0.35, 0]}>
+        <cylinderGeometry args={[0.21, 0.21, 0.04, 16]} />
+        <meshStandardMaterial color="#594032" roughness={0.95} />
       </mesh>
-      <mesh geometry={bottomGeo} position={[0, -0.36, 0]} receiveShadow>
-        <meshStandardMaterial color="#8F654A" roughness={0.94} metalness={0.02} />
-      </mesh>
-
-      {[
-        [-1.1, 0.44, 2.35, 0.28],
-        [-0.55, 0.44, 2.55, 0.22],
-        [2.1, 0.44, -0.75, 0.25],
-        [2.35, 0.44, -1.25, 0.22],
-      ].map(([x, y, z, r], idx) => (
-        <mesh key={idx} position={[x, y, z]} scale={[1.2, 0.38, 1]} receiveShadow>
-          <sphereGeometry args={[r, 16, 12]} />
-          <meshStandardMaterial color="#DFD6C7" roughness={0.88} />
-        </mesh>
+      {[0, 1.1, 2.2, 3.3, 4.4, 5.4].map((ang, idx) => (
+        <group key={idx} position={[0, 0.38, 0]} rotation={[0.38, ang, 0]}>
+          <mesh position={[0, 0.24, 0.08]} scale={[0.65, 1.35, 0.2]} castShadow>
+            <sphereGeometry args={[0.14, 12, 10]} />
+            <meshStandardMaterial
+              color={idx % 2 === 0 ? "#4E9A76" : "#6BB38E"}
+              roughness={0.72}
+            />
+          </mesh>
+        </group>
       ))}
     </group>
   );
@@ -159,74 +372,129 @@ export function SculptedTree({
   const swayRef = useRef<THREE.Group>(null);
   useFrame((state) => {
     if (swayRef.current) {
-      swayRef.current.rotation.z = Math.sin(state.clock.elapsedTime * 0.9 + position[0]) * 0.022;
+      swayRef.current.rotation.z =
+        Math.sin(state.clock.elapsedTime * 0.8 + position[0]) * 0.018;
     }
   });
 
   return (
     <group position={position} scale={scale}>
-      <mesh position={[0, 0.55, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.11, 0.19, 1.1, 14]} />
-        <meshStandardMaterial color="#855844" roughness={0.88} />
+      {/* Root flare + curved timber trunk */}
+      <mesh position={[0, 0.78, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.14, 0.26, 1.56, 16]} />
+        <meshStandardMaterial color="#7D523E" roughness={0.88} />
       </mesh>
-      <mesh position={[0.14, 0.88, 0.04]} rotation={[0, 0, -0.55]} castShadow>
-        <cylinderGeometry args={[0.05, 0.08, 0.48, 10]} />
-        <meshStandardMaterial color="#855844" roughness={0.88} />
+      <mesh position={[0.2, 1.25, 0.06]} rotation={[0, 0, -0.58]} castShadow>
+        <cylinderGeometry args={[0.06, 0.1, 0.65, 12]} />
+        <meshStandardMaterial color="#7D523E" roughness={0.88} />
+      </mesh>
+      <mesh position={[-0.18, 1.18, -0.05]} rotation={[0, 0, 0.52]} castShadow>
+        <cylinderGeometry args={[0.06, 0.09, 0.58, 12]} />
+        <meshStandardMaterial color="#7D523E" roughness={0.88} />
       </mesh>
 
-      <group ref={swayRef} position={[0, 1.28, 0]}>
-        <mesh position={[0, 0.12, 0]} castShadow>
+      {/* Rich multi-layered cloud canopy */}
+      <group ref={swayRef} position={[0, 1.88, 0]}>
+        <mesh position={[0, 0.18, 0]} castShadow>
+          <sphereGeometry args={[0.78, 22, 18]} />
+          <meshStandardMaterial color={foliagePrimary} roughness={0.8} />
+        </mesh>
+        <mesh position={[-0.55, -0.04, 0.24]} castShadow>
+          <sphereGeometry args={[0.58, 20, 16]} />
+          <meshStandardMaterial color={foliageSecondary} roughness={0.8} />
+        </mesh>
+        <mesh position={[0.58, 0.0, 0.2]} castShadow>
+          <sphereGeometry args={[0.6, 20, 16]} />
+          <meshStandardMaterial color={foliageSecondary} roughness={0.8} />
+        </mesh>
+        <mesh position={[0.12, -0.06, -0.48]} castShadow>
           <sphereGeometry args={[0.56, 20, 16]} />
-          <meshStandardMaterial color={foliagePrimary} roughness={0.82} />
+          <meshStandardMaterial color={foliagePrimary} roughness={0.8} />
         </mesh>
-        <mesh position={[-0.38, -0.05, 0.18]} castShadow>
-          <sphereGeometry args={[0.42, 18, 14]} />
-          <meshStandardMaterial color={foliageSecondary} roughness={0.82} />
-        </mesh>
-        <mesh position={[0.4, -0.02, 0.14]} castShadow>
-          <sphereGeometry args={[0.44, 18, 14]} />
-          <meshStandardMaterial color={foliageSecondary} roughness={0.82} />
-        </mesh>
-        <mesh position={[0.08, -0.06, -0.34]} castShadow>
-          <sphereGeometry args={[0.4, 18, 14]} />
-          <meshStandardMaterial color={foliagePrimary} roughness={0.82} />
-        </mesh>
-        <mesh position={[-0.12, 0.42, -0.05]} castShadow>
-          <sphereGeometry args={[0.36, 16, 14]} />
-          <meshStandardMaterial color={foliageSecondary} roughness={0.82} />
+        <mesh position={[-0.22, 0.56, -0.06]} castShadow>
+          <sphereGeometry args={[0.5, 18, 14]} />
+          <meshStandardMaterial color={foliageSecondary} roughness={0.8} />
         </mesh>
       </group>
     </group>
   );
 }
 
+/**
+ * Supports both Wall-Mounted Gallery Picture Frames (with brass gallery lamp)
+ * and proportioned A-Frame Artist Easels so frames never clutter central walkways.
+ */
 export function PolaroidStand3D({
   slot,
   isSelected,
+  isNearby = false,
   accentColor,
   onSelect,
 }: {
   slot: MemorySlot;
   isSelected: boolean;
+  isNearby?: boolean;
   accentColor: string;
   onSelect: (slotIndex: number) => void;
 }) {
-  const groupRef = useRef<THREE.Group>(null);
   const [hovered, setHovered] = useState(false);
   const photoTexture = useSafePhotoTexture(slot.imageUrl);
+  const highlighted = isSelected || hovered || isNearby;
+  const isWall = slot.mountStyle === "wall";
 
-  useFrame((state) => {
-    if (!groupRef.current) return;
-    const targetY =
-      slot.position[1] +
-      (isSelected || hovered ? 0.08 : 0) +
-      Math.sin(state.clock.elapsedTime * 1.8 + slot.slotIndex) * 0.015;
-    groupRef.current.position.y = THREE.MathUtils.lerp(groupRef.current.position.y, targetY, 0.12);
-  });
+  if (isWall) {
+    return (
+      <group
+        position={slot.position}
+        rotation={[0, slot.rotationY, 0]}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect(slot.slotIndex);
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setHovered(true);
+          document.body.style.cursor = "pointer";
+        }}
+        onPointerOut={() => {
+          setHovered(false);
+          document.body.style.cursor = "auto";
+        }}
+      >
+        {/* Brass gallery picture sconce lamp above frame */}
+        <RoundedBox args={[0.46, 0.055, 0.14]} radius={0.025} position={[0, 0.64, 0.09]} castShadow>
+          <meshStandardMaterial color="#E5B95C" roughness={0.38} metalness={0.35} />
+        </RoundedBox>
 
+        {/* Outer wooden gallery frame */}
+        <RoundedBox args={[1.24, 1.06, 0.09]} radius={0.04} castShadow receiveShadow>
+          <meshStandardMaterial
+            color={highlighted ? accentColor : "#9E6D4B"}
+            roughness={0.72}
+          />
+        </RoundedBox>
+
+        {/* Ivory archival matboard */}
+        <RoundedBox args={[1.08, 0.9, 0.05]} radius={0.02} position={[0, 0, 0.03]}>
+          <meshStandardMaterial color="#FFFDF9" roughness={0.68} />
+        </RoundedBox>
+
+        {/* Photo print */}
+        <mesh position={[0, 0.04, 0.058]}>
+          <planeGeometry args={[0.92, 0.68]} />
+          {photoTexture ? (
+            <meshBasicMaterial key={photoTexture.uuid} map={photoTexture} toneMapped={false} />
+          ) : (
+            <meshStandardMaterial color="#F3E5D8" roughness={0.8} />
+          )}
+        </mesh>
+      </group>
+    );
+  }
+
+  // Proportioned Artist A-Frame Easel standing at ground y = 0
   return (
     <group
-      ref={groupRef}
       position={slot.position}
       rotation={[0, slot.rotationY, 0]}
       onClick={(e) => {
@@ -243,42 +511,43 @@ export function PolaroidStand3D({
         document.body.style.cursor = "auto";
       }}
     >
-      {/* Wooden easel pedestal */}
-      <RoundedBox args={[0.14, 0.45, 0.14]} radius={0.04} position={[0, -0.36, -0.06]} castShadow>
-        <meshStandardMaterial color="#A87653" roughness={0.85} />
+      {/* Left, Right & Rear A-frame easel legs */}
+      <mesh position={[-0.32, 0.78, 0.06]} rotation={[-0.1, 0, -0.09]} castShadow>
+        <cylinderGeometry args={[0.032, 0.042, 1.62, 10]} />
+        <meshStandardMaterial color="#9C6B49" roughness={0.82} />
+      </mesh>
+      <mesh position={[0.32, 0.78, 0.06]} rotation={[-0.1, 0, 0.09]} castShadow>
+        <cylinderGeometry args={[0.032, 0.042, 1.62, 10]} />
+        <meshStandardMaterial color="#9C6B49" roughness={0.82} />
+      </mesh>
+      <mesh position={[0, 0.72, -0.28]} rotation={[0.32, 0, 0]} castShadow>
+        <cylinderGeometry args={[0.03, 0.04, 1.52, 10]} />
+        <meshStandardMaterial color="#875A3B" roughness={0.85} />
+      </mesh>
+      {/* Easel ledge shelf */}
+      <RoundedBox args={[0.98, 0.06, 0.14]} radius={0.02} position={[0, 0.68, 0.14]} castShadow>
+        <meshStandardMaterial color="#875A3B" roughness={0.8} />
       </RoundedBox>
 
-      {/* Beveled Polaroid tactile frame */}
-      <group rotation={[-0.08, 0, 0]}>
-        <RoundedBox
-          args={[0.92, 1.04, 0.08]}
-          radius={0.045}
-          smoothness={4}
-          castShadow
-          receiveShadow
-        >
-          <meshStandardMaterial
-            color={isSelected ? "#FFF8EC" : "#FFFDF9"}
-            roughness={0.68}
-          />
+      {/* Tilted Polaroid canvas board */}
+      <group position={[0, 1.16, 0.08]} rotation={[-0.1, 0, 0]}>
+        <RoundedBox args={[0.96, 0.92, 0.07]} radius={0.04} castShadow receiveShadow>
+          <meshStandardMaterial color="#FFFDF9" roughness={0.68} />
         </RoundedBox>
-
-        {(isSelected || hovered) && (
-          <RoundedBox args={[0.98, 1.1, 0.05]} radius={0.05} position={[0, 0, -0.025]}>
+        {highlighted && (
+          <RoundedBox args={[1.03, 0.99, 0.04]} radius={0.045} position={[0, 0, -0.025]}>
             <meshStandardMaterial color={accentColor} roughness={0.6} />
           </RoundedBox>
         )}
-
-        <mesh position={[0, 0.08, 0.043]}>
-          <planeGeometry args={[0.76, 0.64]} />
+        <mesh position={[0, 0.06, 0.038]}>
+          <planeGeometry args={[0.8, 0.64]} />
           {photoTexture ? (
             <meshBasicMaterial key={photoTexture.uuid} map={photoTexture} toneMapped={false} />
           ) : (
             <meshStandardMaterial color="#F3E5D8" roughness={0.8} />
           )}
         </mesh>
-
-        <RoundedBox args={[0.52, 0.045, 0.02]} radius={0.015} position={[0, -0.35, 0.04]}>
+        <RoundedBox args={[0.48, 0.04, 0.02]} radius={0.015} position={[0, -0.34, 0.036]}>
           <meshStandardMaterial color={accentColor} roughness={0.7} />
         </RoundedBox>
       </group>
@@ -317,7 +586,7 @@ export function TimeCapsuleChest3D({
   return (
     <group
       position={position}
-      rotation={[0, 0.48, 0]}
+      rotation={[0, 0.55, 0]}
       onClick={(e) => {
         e.stopPropagation();
         onSelect();
@@ -332,33 +601,39 @@ export function TimeCapsuleChest3D({
         document.body.style.cursor = "auto";
       }}
     >
-      <RoundedBox args={[0.78, 0.42, 0.54]} radius={0.06} position={[0, 0.21, 0]} castShadow receiveShadow>
-        <meshStandardMaterial color="#9C6442" roughness={0.78} />
+      {/* Woven mat beneath chest */}
+      <mesh position={[0, 0.012, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+        <circleGeometry args={[0.68, 24]} />
+        <meshStandardMaterial color="#E6D7C3" roughness={0.9} />
+      </mesh>
+
+      <RoundedBox args={[0.92, 0.48, 0.62]} radius={0.06} position={[0, 0.25, 0]} castShadow receiveShadow>
+        <meshStandardMaterial color="#8E5837" roughness={0.78} />
       </RoundedBox>
 
-      <RoundedBox args={[0.1, 0.44, 0.57]} radius={0.02} position={[-0.22, 0.21, 0]}>
-        <meshStandardMaterial color="#E5B95C" roughness={0.42} metalness={0.35} />
+      <RoundedBox args={[0.11, 0.5, 0.65]} radius={0.02} position={[-0.26, 0.25, 0]}>
+        <meshStandardMaterial color="#E5B95C" roughness={0.4} metalness={0.35} />
       </RoundedBox>
-      <RoundedBox args={[0.1, 0.44, 0.57]} radius={0.02} position={[0.22, 0.21, 0]}>
-        <meshStandardMaterial color="#E5B95C" roughness={0.42} metalness={0.35} />
+      <RoundedBox args={[0.11, 0.5, 0.65]} radius={0.02} position={[0.26, 0.25, 0]}>
+        <meshStandardMaterial color="#E5B95C" roughness={0.4} metalness={0.35} />
       </RoundedBox>
 
       {isUnlocked && (
-        <mesh ref={glowRef} position={[0, 0.38, 0]}>
-          <sphereGeometry args={[0.22, 16, 12]} />
+        <mesh ref={glowRef} position={[0, 0.44, 0]}>
+          <sphereGeometry args={[0.24, 16, 12]} />
           <meshBasicMaterial color="#FFE394" />
         </mesh>
       )}
 
-      <group ref={lidRef} position={[0, 0.41, -0.25]}>
-        <RoundedBox args={[0.8, 0.24, 0.54]} radius={0.09} position={[0, 0.1, 0.25]} castShadow>
-          <meshStandardMaterial color="#AD714C" roughness={0.75} />
+      <group ref={lidRef} position={[0, 0.48, -0.29]}>
+        <RoundedBox args={[0.94, 0.26, 0.62]} radius={0.1} position={[0, 0.11, 0.29]} castShadow>
+          <meshStandardMaterial color="#A36843" roughness={0.74} />
         </RoundedBox>
-        <RoundedBox args={[0.16, 0.2, 0.08]} radius={0.03} position={[0, 0.02, 0.52]}>
+        <RoundedBox args={[0.18, 0.22, 0.09]} radius={0.03} position={[0, 0.02, 0.6]}>
           <meshStandardMaterial
             color={isUnlocked ? "#7CC696" : "#F2C96B"}
             roughness={0.38}
-            metalness={0.3}
+            metalness={0.35}
           />
         </RoundedBox>
       </group>
@@ -370,11 +645,13 @@ export function MemoryPortalArch3D({
   portal,
   position,
   accentColor,
+  isIndoor,
   onTraverse,
 }: {
   portal: PortalConnection;
   position: [number, number, number];
   accentColor: string;
+  isIndoor?: boolean;
   onTraverse: () => void;
 }) {
   const swirlRef = useRef<THREE.Mesh>(null);
@@ -388,10 +665,72 @@ export function MemoryPortalArch3D({
 
   if (!portal.enabled) return null;
 
+  // Architectural Wooden Room Doorway (slightly ajar with warm golden light) for Indoor Rooms!
+  if (isIndoor) {
+    return (
+      <group
+        position={position}
+        onClick={(e) => {
+          e.stopPropagation();
+          onTraverse();
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setHovered(true);
+          document.body.style.cursor = "pointer";
+        }}
+        onPointerOut={() => {
+          setHovered(false);
+          document.body.style.cursor = "auto";
+        }}
+      >
+        {/* Woven half-moon welcome mat */}
+        <mesh position={[0, 0.015, 0.45]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+          <circleGeometry args={[0.72, 24, 0, Math.PI]} />
+          <meshStandardMaterial color={accentColor} roughness={0.88} />
+        </mesh>
+
+        {/* Wooden doorframe casing */}
+        <RoundedBox args={[1.56, 2.52, 0.22]} radius={0.04} position={[0, 1.26, -0.05]} castShadow>
+          <meshStandardMaterial color="#8E5D3E" roughness={0.78} />
+        </RoundedBox>
+
+        {/* Warm luminous world-beyond backdrop inside doorway */}
+        <mesh position={[0, 1.22, 0.07]}>
+          <planeGeometry args={[1.24, 2.28]} />
+          <meshBasicMaterial color={hovered ? "#FFF0C2" : "#FFE7B8"} />
+        </mesh>
+
+        {/* Slightly ajar crafted panelled wooden door leaf */}
+        <group position={[-0.62, 0, 0.09]} rotation={[0, hovered ? -0.78 : -0.52, 0]}>
+          <RoundedBox
+            args={[1.22, 2.26, 0.08]}
+            radius={0.03}
+            position={[0.61, 1.13, 0]}
+            castShadow
+            receiveShadow
+          >
+            <meshStandardMaterial color="#B87E56" roughness={0.74} />
+          </RoundedBox>
+          {/* Upper frosted window pane in door */}
+          <RoundedBox args={[0.82, 0.76, 0.09]} radius={0.02} position={[0.61, 1.66, 0]}>
+            <meshStandardMaterial color="#FFF6D6" emissive="#FFD584" emissiveIntensity={0.55} />
+          </RoundedBox>
+          {/* Brass doorknob */}
+          <mesh position={[1.06, 1.05, 0.07]}>
+            <sphereGeometry args={[0.048, 12, 12]} />
+            <meshStandardMaterial color="#F2C96B" roughness={0.35} metalness={0.45} />
+          </mesh>
+        </group>
+      </group>
+    );
+  }
+
+  // Garden Pergola Archway for Outdoor Courtyards
   return (
     <group
       position={position}
-      rotation={[0, -0.65, 0]}
+      rotation={[0, -0.55, 0]}
       onClick={(e) => {
         e.stopPropagation();
         onTraverse();
@@ -406,34 +745,34 @@ export function MemoryPortalArch3D({
         document.body.style.cursor = "auto";
       }}
     >
-      <RoundedBox args={[1.55, 0.16, 0.62]} radius={0.06} position={[0, 0.08, 0]} receiveShadow castShadow>
+      <RoundedBox args={[1.85, 0.08, 0.78]} radius={0.04} position={[0, 0.04, 0.22]} receiveShadow>
         <meshStandardMaterial color="#DFD6C7" roughness={0.85} />
       </RoundedBox>
 
-      <RoundedBox args={[0.24, 1.45, 0.28]} radius={0.06} position={[-0.54, 0.82, 0]} castShadow>
-        <meshStandardMaterial color="#FAF3E8" roughness={0.78} />
+      <RoundedBox args={[0.26, 2.15, 0.3]} radius={0.06} position={[-0.72, 1.08, 0]} castShadow>
+        <meshStandardMaterial color="#FAF3E8" roughness={0.76} />
       </RoundedBox>
-      <RoundedBox args={[0.24, 1.45, 0.28]} radius={0.06} position={[0.54, 0.82, 0]} castShadow>
-        <meshStandardMaterial color="#FAF3E8" roughness={0.78} />
+      <RoundedBox args={[0.26, 2.15, 0.3]} radius={0.06} position={[0.72, 1.08, 0]} castShadow>
+        <meshStandardMaterial color="#FAF3E8" roughness={0.76} />
       </RoundedBox>
 
-      <mesh position={[0, 1.52, 0]} castShadow>
-        <torusGeometry args={[0.54, 0.13, 14, 28, Math.PI]} />
+      <mesh position={[0, 2.12, 0]} castShadow>
+        <torusGeometry args={[0.72, 0.15, 16, 32, Math.PI]} />
         <meshStandardMaterial color={accentColor} roughness={0.72} />
       </mesh>
 
-      <mesh position={[0, 0.96, 0]}>
-        <planeGeometry args={[0.88, 1.48]} />
+      <mesh position={[0, 1.32, 0.02]}>
+        <planeGeometry args={[1.22, 2.18]} />
         <meshBasicMaterial
-          color={hovered ? "#FFE8F0" : "#E8F4FA"}
+          color={hovered ? "#FFE8F0" : "#E6F3FA"}
           transparent
-          opacity={hovered ? 0.88 : 0.72}
+          opacity={hovered ? 0.9 : 0.78}
           side={THREE.DoubleSide}
         />
       </mesh>
 
-      <mesh ref={swirlRef} position={[0, 1.05, 0.02]}>
-        <ringGeometry args={[0.18, 0.34, 24]} />
+      <mesh ref={swirlRef} position={[0, 1.4, 0.04]}>
+        <ringGeometry args={[0.26, 0.46, 28]} />
         <meshBasicMaterial color={accentColor} transparent opacity={0.55} side={THREE.DoubleSide} />
       </mesh>
     </group>
@@ -461,7 +800,7 @@ export function RetroCassettePlayer3D({
   return (
     <group
       position={position}
-      rotation={[0, -0.35, 0]}
+      rotation={[0, -0.25, 0]}
       onClick={(e) => {
         e.stopPropagation();
         onTogglePlay();
@@ -473,18 +812,18 @@ export function RetroCassettePlayer3D({
         document.body.style.cursor = "auto";
       }}
     >
-      <RoundedBox args={[0.58, 0.2, 0.38]} radius={0.05} position={[0, 0.1, 0]} castShadow>
-        <meshStandardMaterial color="#F4B393" roughness={0.68} />
+      <RoundedBox args={[0.68, 0.24, 0.42]} radius={0.06} position={[0, 0.12, 0]} castShadow>
+        <meshStandardMaterial color="#E99D7B" roughness={0.68} />
       </RoundedBox>
-      <RoundedBox args={[0.38, 0.06, 0.22]} radius={0.02} position={[0, 0.19, 0]}>
+      <RoundedBox args={[0.44, 0.07, 0.24]} radius={0.025} position={[0, 0.23, 0]}>
         <meshStandardMaterial color="#FFFDF9" roughness={0.6} />
       </RoundedBox>
-      <mesh ref={reelLeft} position={[-0.09, 0.225, 0]}>
-        <cylinderGeometry args={[0.055, 0.055, 0.03, 12]} />
+      <mesh ref={reelLeft} position={[-0.1, 0.27, 0]}>
+        <cylinderGeometry args={[0.06, 0.06, 0.03, 12]} />
         <meshStandardMaterial color="#3E3232" roughness={0.6} />
       </mesh>
-      <mesh ref={reelRight} position={[0.09, 0.225, 0]}>
-        <cylinderGeometry args={[0.055, 0.055, 0.03, 12]} />
+      <mesh ref={reelRight} position={[0.1, 0.27, 0]}>
+        <cylinderGeometry args={[0.06, 0.06, 0.03, 12]} />
         <meshStandardMaterial color="#3E3232" roughness={0.6} />
       </mesh>
     </group>
@@ -498,8 +837,8 @@ export function FloatingWishingLanterns3D({ lanterns }: { lanterns: WishingLante
     if (!groupRef.current) return;
     groupRef.current.children.forEach((child, idx) => {
       child.position.y =
-        2.55 + (idx % 3) * 0.42 + Math.sin(state.clock.elapsedTime * 1.1 + idx * 1.7) * 0.12;
-      child.rotation.y = Math.sin(state.clock.elapsedTime * 0.5 + idx) * 0.2;
+        3.65 + (idx % 3) * 0.48 + Math.sin(state.clock.elapsedTime * 0.95 + idx * 1.7) * 0.14;
+      child.rotation.y = Math.sin(state.clock.elapsedTime * 0.4 + idx) * 0.2;
     });
   });
 
@@ -509,22 +848,22 @@ export function FloatingWishingLanterns3D({ lanterns }: { lanterns: WishingLante
   return (
     <group ref={groupRef}>
       {visibleLanterns.map((lantern, idx) => {
-        const angle = (idx / Math.max(visibleLanterns.length, 3)) * Math.PI * 2 + 0.4;
-        const radius = 2.05 + (idx % 2) * 0.55;
+        const angle = (idx / Math.max(visibleLanterns.length, 3)) * Math.PI * 1.5 - 0.6;
+        const radius = 3.8 + (idx % 2) * 0.95;
         const x = Math.cos(angle) * radius;
-        const z = Math.sin(angle) * radius;
+        const z = Math.sin(angle) * radius - 0.6;
         return (
-          <group key={lantern.id} position={[x, 2.6, z]}>
-            <RoundedBox args={[0.24, 0.32, 0.24]} radius={0.07}>
+          <group key={lantern.id} position={[x, 3.8, z]}>
+            <RoundedBox args={[0.28, 0.38, 0.28]} radius={0.08}>
               <meshStandardMaterial
                 color={lantern.colorHex || "#F2C96B"}
                 emissive={lantern.colorHex || "#F2C96B"}
-                emissiveIntensity={0.45}
+                emissiveIntensity={0.5}
                 roughness={0.5}
               />
             </RoundedBox>
-            <mesh position={[0, -0.18, 0]}>
-              <cylinderGeometry args={[0.07, 0.05, 0.04, 10]} />
+            <mesh position={[0, -0.21, 0]}>
+              <cylinderGeometry args={[0.08, 0.06, 0.05, 10]} />
               <meshStandardMaterial color="#7D5344" roughness={0.8} />
             </mesh>
           </group>
@@ -541,39 +880,190 @@ export function CozySpiritCollaborators3D({
   enabled: boolean;
   collaborators: CollaboratorSpirit[];
 }) {
-  const spiritsRef = useRef<THREE.Group>(null);
+  if (!enabled || collaborators.length <= 1) return null;
 
-  useFrame((state) => {
-    if (!spiritsRef.current) return;
-    spiritsRef.current.children.forEach((child, idx) => {
-      child.position.y = 0.56 + Math.abs(Math.sin(state.clock.elapsedTime * 1.6 + idx)) * 0.04;
-    });
-  });
-
-  if (!enabled || collaborators.length === 0) return null;
+  // Render detailed Chibi companions (excluding primary owner who is controlled directly by the player!)
+  const companions = collaborators.slice(1, 3);
 
   return (
-    <group ref={spiritsRef}>
-      {collaborators.slice(0, 3).map((person, idx) => (
+    <group>
+      {companions.map((person, idx) => (
         <group
           key={person.id}
-          position={[0.55 + idx * 0.48, 0.56, 1.55 - idx * 0.18]}
-          rotation={[0, -0.35 + idx * 0.25, 0]}
+          position={[-0.95 + idx * 1.9, 0, 2.35]}
+          rotation={[0, 0.25 - idx * 0.5, 0]}
         >
-          <mesh position={[0, 0.2, 0]} castShadow>
-            <coneGeometry args={[0.18, 0.42, 16]} />
-            <meshStandardMaterial color={person.coatColor} roughness={0.78} />
-          </mesh>
-          <mesh position={[0, 0.47, 0]} castShadow>
-            <sphereGeometry args={[0.145, 18, 16]} />
-            <meshStandardMaterial color="#FFEAD9" roughness={0.72} />
-          </mesh>
-          <mesh position={[0, 0.58, -0.02]} scale={[1.15, 0.48, 1.15]} castShadow>
-            <sphereGeometry args={[0.14, 16, 12]} />
-            <meshStandardMaterial color={person.coatColor} roughness={0.75} />
-          </mesh>
+          <ChibiCharacter3D
+            appearance={{
+              coatColor: person.coatColor || "#4E9A76",
+              hairColor: idx % 2 === 0 ? "#3B2B28" : "#6E473B",
+              hatColor: person.coatColor || "#4E9A76",
+              wearHat: idx % 2 === 1,
+            }}
+            isMoving={false}
+            isPlayer={false}
+            walkPhaseOffset={idx * 1.9 + 0.8}
+          />
         </group>
       ))}
+    </group>
+  );
+}
+
+export function WalkTargetRing3D({ target }: { target: [number, number] | null }) {
+  const ringRef = useRef<THREE.Mesh>(null);
+
+  useFrame((state) => {
+    if (ringRef.current && target) {
+      const s = 0.85 + Math.sin(state.clock.elapsedTime * 5) * 0.14;
+      ringRef.current.scale.set(s, s, 1);
+    }
+  });
+
+  if (!target) return null;
+
+  return (
+    <mesh
+      ref={ringRef}
+      position={[target[0], 0.03, target[1]]}
+      rotation={[-Math.PI / 2, 0, 0]}
+    >
+      <ringGeometry args={[0.25, 0.38, 28]} />
+      <meshBasicMaterial color="#D85A7F" transparent opacity={0.9} />
+    </mesh>
+  );
+}
+
+/**
+ * Curated user-selectable 3D Sticker/Decor Props (Sleeping Ginger Cat, Acoustic Guitar, Star Telescope, Tea Picnic, Flower Vase)
+ */
+export function CozyDecorProps3D({ propsList }: { propsList?: DecorPropId[] }) {
+  const catBreathRef = useRef<THREE.Mesh>(null);
+
+  useFrame((state) => {
+    if (catBreathRef.current) {
+      const breath = 1 + Math.sin(state.clock.elapsedTime * 2.1) * 0.04;
+      catBreathRef.current.scale.set(1.2, 0.72 * breath, 1.0);
+    }
+  });
+
+  if (!propsList || propsList.length === 0) return null;
+
+  return (
+    <group>
+      {/* 1. Sleeping Ginger Cat on Plush Cushion */}
+      {propsList.includes("sleeping-cat") && (
+        <group position={[-1.45, 0.02, 0.95]}>
+          <mesh position={[0, 0.05, 0]} scale={[1.2, 0.35, 1.1]} receiveShadow castShadow>
+            <sphereGeometry args={[0.38, 18, 14]} />
+            <meshStandardMaterial color="#F6D5DC" roughness={0.85} />
+          </mesh>
+          <mesh ref={catBreathRef} position={[0, 0.18, 0]} scale={[1.2, 0.72, 1]} castShadow>
+            <sphereGeometry args={[0.22, 18, 14]} />
+            <meshStandardMaterial color="#E89249" roughness={0.78} />
+          </mesh>
+          <mesh position={[0.18, 0.22, 0.08]} castShadow>
+            <sphereGeometry args={[0.14, 16, 14]} />
+            <meshStandardMaterial color="#E89249" roughness={0.78} />
+          </mesh>
+          {/* Cat ears */}
+          <mesh position={[0.18, 0.35, 0.02]} rotation={[0, 0, -0.2]}>
+            <coneGeometry args={[0.045, 0.09, 4]} />
+            <meshStandardMaterial color="#D97C32" roughness={0.78} />
+          </mesh>
+          <mesh position={[0.18, 0.35, 0.14]} rotation={[0, 0, -0.2]}>
+            <coneGeometry args={[0.045, 0.09, 4]} />
+            <meshStandardMaterial color="#D97C32" roughness={0.78} />
+          </mesh>
+          {/* Curled tail */}
+          <mesh position={[-0.22, 0.14, 0.12]} rotation={[Math.PI / 2, 0, 0.6]}>
+            <torusGeometry args={[0.12, 0.035, 8, 16, Math.PI * 1.2]} />
+            <meshStandardMaterial color="#D97C32" roughness={0.78} />
+          </mesh>
+        </group>
+      )}
+
+      {/* 2. Acoustic Wooden Guitar on Stand */}
+      {propsList.includes("acoustic-guitar") && (
+        <group position={[2.05, 0, -3.55]} rotation={[-0.22, -0.45, 0]}>
+          <mesh position={[0, 0.38, 0]} scale={[1, 1.15, 0.36]} castShadow>
+            <sphereGeometry args={[0.28, 18, 14]} />
+            <meshStandardMaterial color="#C67D43" roughness={0.62} />
+          </mesh>
+          <mesh position={[0, 0.64, 0]} scale={[0.82, 1.0, 0.35]} castShadow>
+            <sphereGeometry args={[0.22, 16, 14]} />
+            <meshStandardMaterial color="#C67D43" roughness={0.62} />
+          </mesh>
+          <mesh position={[0, 0.52, 0.095]}>
+            <circleGeometry args={[0.085, 16]} />
+            <meshBasicMaterial color="#3A2518" />
+          </mesh>
+          <RoundedBox args={[0.08, 0.65, 0.05]} radius={0.015} position={[0, 1.05, 0]} castShadow>
+            <meshStandardMaterial color="#6D4328" roughness={0.75} />
+          </RoundedBox>
+        </group>
+      )}
+
+      {/* 3. Brass Starlight Telescope */}
+      {propsList.includes("star-telescope") && (
+        <group position={[-3.35, 0, 0.45]} rotation={[0, -0.8, 0]}>
+          {[-0.35, 0.35].map((ang, idx) => (
+            <mesh key={idx} position={[Math.sin(ang) * 0.2, 0.52, Math.cos(ang) * 0.2]} rotation={[0.22, ang, 0]} castShadow>
+              <cylinderGeometry args={[0.022, 0.03, 1.08, 8]} />
+              <meshStandardMaterial color="#7D5238" roughness={0.8} />
+            </mesh>
+          ))}
+          <mesh position={[0, 0.52, -0.22]} rotation={[-0.24, 0, 0]} castShadow>
+            <cylinderGeometry args={[0.022, 0.03, 1.08, 8]} />
+            <meshStandardMaterial color="#7D5238" roughness={0.8} />
+          </mesh>
+          <mesh position={[0, 1.08, 0]} rotation={[1.15, 0, 0]} castShadow>
+            <cylinderGeometry args={[0.065, 0.095, 0.78, 16]} />
+            <meshStandardMaterial color="#E5B95C" roughness={0.35} metalness={0.42} />
+          </mesh>
+        </group>
+      )}
+
+      {/* 4. Cozy Tea & Picnic Tray */}
+      {propsList.includes("tea-picnic") && (
+        <group position={[1.45, 0.02, 1.95]}>
+          <RoundedBox args={[0.92, 0.04, 0.72]} radius={0.08} position={[0, 0.02, 0]} receiveShadow>
+            <meshStandardMaterial color="#F4C7D0" roughness={0.88} />
+          </RoundedBox>
+          <mesh position={[0, 0.06, 0]} receiveShadow>
+            <cylinderGeometry args={[0.32, 0.32, 0.04, 20]} />
+            <meshStandardMaterial color="#BA8258" roughness={0.78} />
+          </mesh>
+          <mesh position={[-0.08, 0.16, 0]} castShadow>
+            <sphereGeometry args={[0.11, 14, 12]} />
+            <meshStandardMaterial color="#FFFDF9" roughness={0.5} />
+          </mesh>
+          <mesh position={[0.14, 0.12, 0.06]} castShadow>
+            <cylinderGeometry args={[0.05, 0.04, 0.08, 12]} />
+            <meshStandardMaterial color="#FFFDF9" roughness={0.5} />
+          </mesh>
+        </group>
+      )}
+
+      {/* 5. Ceramic Flower Bouquet Vase */}
+      {propsList.includes("flower-vase") && (
+        <group position={[2.95, 0, 2.25]}>
+          <mesh position={[0, 0.22, 0]} castShadow>
+            <cylinderGeometry args={[0.12, 0.16, 0.44, 16]} />
+            <meshStandardMaterial color="#8FB8CE" roughness={0.55} />
+          </mesh>
+          {[
+            [-0.08, 0.52, 0, "#D85A7F"],
+            [0.08, 0.56, 0.04, "#F2C96B"],
+            [0, 0.58, -0.06, "#F5AFC0"],
+          ].map(([fx, fy, fz, col], idx) => (
+            <mesh key={idx} position={[fx as number, fy as number, fz as number]} castShadow>
+              <sphereGeometry args={[0.095, 12, 10]} />
+              <meshStandardMaterial color={col as string} roughness={0.7} />
+            </mesh>
+          ))}
+        </group>
+      )}
     </group>
   );
 }

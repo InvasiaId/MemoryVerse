@@ -7,9 +7,11 @@ import {
   verifyWorldPin,
 } from "@/lib/capsule";
 import { validateImageFile } from "@/lib/imageCompressor";
-import { LIFE_MAP_LIST } from "@/lib/maps";
+import { LIFE_MAP_LIST, MAP_THEMES } from "@/lib/maps";
 import { CURATED_WORLDS } from "@/lib/sampleWorlds";
+import { sanitizeWorldForClient } from "@/lib/serverDb";
 import { deserializeWorldFromUrl, serializeWorldForUrl } from "@/lib/share";
+import { resolveWalkStep } from "@/components/canvas/DioramaCanvas";
 import { MemoryWorld, TimeCapsuleData } from "@/types/memory";
 
 describe("Time Capsule security & edge cases", () => {
@@ -159,5 +161,97 @@ describe("Image upload validation & Curated World graph integrity", () => {
       }
     }
     expect(LIFE_MAP_LIST.length).toBe(5);
+  });
+
+  it("prevents player character from walking out of room bounds or through furniture obstacles", () => {
+    const bedroom = MAP_THEMES["campus-loft"];
+    // Attempting to walk past east boundary clamps cleanly at walkBounds.maxX
+    const [clampedX] = resolveWalkStep(5.0, 2.0, 9.5, 2.0, bedroom);
+    expect(clampedX).toBeLessThanOrEqual(bedroom.walkBounds.maxX);
+
+    // Attempting to walk straight into the center cake table in birthday-bakery blocks entry cleanly
+    const bakery = MAP_THEMES["birthday-bakery"];
+    const [safeX, safeZ] = resolveWalkStep(0.0, 2.0, 0.0, 0.2, bakery);
+    expect(safeX).toBe(0.0);
+    expect(safeZ).toBe(2.0);
+  });
+});
+
+describe("Server-side redaction, multi-photo album, & avatar customization", () => {
+  it("redacts PIN-locked stories and future Time Capsule secrets on the server", () => {
+    const lockedWorld: MemoryWorld = {
+      ...CURATED_WORLDS[0],
+      privacyMode: "pin_locked",
+      pinCode: "2508",
+      timeCapsule: {
+        enabled: true,
+        unlockAtIso: "2032-01-01T00:00:00.000Z",
+        recipientName: "Masa Depan",
+        sealedHint: "Petunjuk luar",
+        secretLetter: "SURAT_RAHASIA_SERVER",
+      },
+    };
+
+    const unverified = sanitizeWorldForClient(
+      lockedWorld,
+      null,
+      Date.parse("2026-11-27T00:00:00.000Z")
+    );
+    expect(unverified.requiresServerPin).toBe(true);
+    expect(unverified.pinCode).toBeUndefined();
+    expect(unverified.memories[0].story).toBe("");
+    expect(unverified.timeCapsule.secretLetter).toBe("");
+
+    const verifiedPin = sanitizeWorldForClient(
+      lockedWorld,
+      "2508",
+      Date.parse("2026-11-27T00:00:00.000Z")
+    );
+    expect(verifiedPin.requiresServerPin).toBe(false);
+    expect(verifiedPin.pinCode).toBeUndefined();
+    expect(verifiedPin.memories[0].story.length).toBeGreaterThan(5);
+    // Still locked by future Time Capsule date even after PIN unlock!
+    expect(verifiedPin.timeCapsule.secretLetter).toBe("");
+    expect(verifiedPin.timeCapsule.isRedactedByServer).toBe(true);
+  });
+
+  it("never embeds future-locked Time Capsule secret text inside portable URL tokens and preserves >4 album slots", () => {
+    const eightSlots = Array.from({ length: 8 }, (_, idx) => ({
+      ...CURATED_WORLDS[3].memories[idx % 4],
+      id: `slot-${idx}`,
+      slotIndex: idx,
+      title: `Halaman Kenangan ${idx + 1}`,
+    }));
+
+    const multiWorld: MemoryWorld = {
+      ...CURATED_WORLDS[3],
+      lightingMood: "night",
+      avatar: {
+        skinTone: "#F3CFB3",
+        hairStyle: "ponytail",
+        hairColor: "#262024",
+        coatColor: "#4E9A76",
+        accessory: "glasses",
+      },
+      decorProps: ["sleeping-cat", "acoustic-guitar"],
+      memories: eightSlots,
+      timeCapsule: {
+        enabled: true,
+        unlockAtIso: "2099-01-01T00:00:00.000Z",
+        recipientName: "Masa Depan",
+        sealedHint: "Segel Rapat",
+        secretLetter: "TIDAK_BOLEH_BOCOR_DI_URL",
+      },
+    };
+
+    const { token } = serializeWorldForUrl(multiWorld);
+    const restored = deserializeWorldFromUrl(token);
+    expect(restored).not.toBeNull();
+    expect(restored?.memories.length).toBe(8);
+    expect(restored?.lightingMood).toBe("night");
+    expect(restored?.avatar?.hairStyle).toBe("ponytail");
+    expect(restored?.avatar?.accessory).toBe("glasses");
+    expect(restored?.decorProps).toContain("sleeping-cat");
+    expect(restored?.timeCapsule.secretLetter).toBe("");
   });
 });

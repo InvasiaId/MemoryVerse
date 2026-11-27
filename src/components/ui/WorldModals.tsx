@@ -4,7 +4,17 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { getCapsuleCountdown, maskLockedCapsule } from "@/lib/capsule";
 import { compressImageClient } from "@/lib/imageCompressor";
-import { MemorySlot, PassTier, TimeCapsuleData, WishingLantern } from "@/types/memory";
+import {
+  AvatarAccessoryId,
+  CharacterCustomization,
+  DEFAULT_AVATAR,
+  HairStyleId,
+  LightingMood,
+  MemorySlot,
+  PassTier,
+  TimeCapsuleData,
+  WishingLantern,
+} from "@/types/memory";
 import {
   CassetteIcon,
   CheckBadgeIcon,
@@ -18,6 +28,25 @@ import {
   SharedUsersIcon,
   TimeCapsuleIcon,
 } from "./Icons";
+
+function useModalBehavior(onClose: () => void) {
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [onClose]);
+}
 
 export function MemoryCardOverlay({
   slot,
@@ -36,15 +65,23 @@ export function MemoryCardOverlay({
   onNext: () => void;
   onClose: () => void;
 }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   return (
     <div
       role="dialog"
       aria-label={slot.title}
-      className="fixed inset-x-3 bottom-20 sm:inset-x-auto sm:right-6 sm:bottom-24 sm:w-[400px] z-30 mv-paper-sheet p-4 sm:p-5"
+      className="fixed inset-x-3 bottom-20 sm:inset-x-auto sm:right-6 sm:bottom-24 sm:w-[400px] z-30 mv-paper-sheet p-4 sm:p-5 overscroll-contain"
     >
       <div className="flex items-start justify-between gap-3 mb-3">
         <div>
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7A6B5D] bg-[#F4EFE4] px-2.5 py-1 rounded-full">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7A6B5D] bg-[#F4EFE4] px-2.5 py-1 rounded-full tabular-nums">
             <PolaroidIcon size={13} />
             <span>
               Kenangan {slot.slotIndex + 1} dari {totalSlots}
@@ -58,7 +95,7 @@ export function MemoryCardOverlay({
           type="button"
           onClick={onClose}
           aria-label="Tutup kartu cerita"
-          className="p-1.5 rounded-full border border-[#E5DDD0] text-[#655E6E] hover:text-[#2A2730] hover:bg-[#F4EFE4] cursor-pointer"
+          className="p-1.5 rounded-full border border-[#E5DDD0] text-[#655E6E] hover:text-[#2A2730] hover:bg-[#F4EFE4] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
         >
           <CloseCrossIcon size={16} />
         </button>
@@ -69,6 +106,8 @@ export function MemoryCardOverlay({
           <img
             src={slot.imageUrl}
             alt={slot.title}
+            width={500}
+            height={400}
             className="w-full h-full object-cover"
           />
         </div>
@@ -79,14 +118,14 @@ export function MemoryCardOverlay({
       </div>
 
       <p className="text-sm leading-relaxed text-[#3D3846] mb-4 max-h-32 overflow-y-auto pr-1">
-        {slot.story || "Momen hangat yang tersimpan di sudut pulau ini."}
+        {slot.story || "Momen hangat yang tersimpan di sudut dunia ini."}
       </p>
 
       {(slot.voiceNoteUrl || slot.voiceNoteLabel) && (
         <button
           type="button"
           onClick={onPlayVoice}
-          className={`w-full mb-3.5 flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+          className={`w-full mb-3.5 flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F] ${
             isPlayingVoice
               ? "bg-[#EEF4EC] border-[#4E9A76] text-[#2E664B]"
               : "bg-[#FBF9F3] border-[#DFD6C7] text-[#2A2730] hover:bg-[#F4EFE4]"
@@ -101,20 +140,12 @@ export function MemoryCardOverlay({
       )}
 
       <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#ECE5D8]">
-        <button
-          type="button"
-          onClick={onPrev}
-          className="mv-btn-secondary px-3.5 py-1.5 text-xs"
-        >
+        <button type="button" onClick={onPrev} className="mv-btn-secondary px-3.5 py-1.5 text-xs">
           <ChevronLeftIcon size={15} />
           <span>Sebelumnya</span>
         </button>
-        <span className="text-xs text-[#7A7384]">{slot.hotspotLabel}</span>
-        <button
-          type="button"
-          onClick={onNext}
-          className="mv-btn-secondary px-3.5 py-1.5 text-xs"
-        >
+        <span className="text-xs text-[#7A7384] truncate max-w-[130px]">{slot.hotspotLabel}</span>
+        <button type="button" onClick={onNext} className="mv-btn-secondary px-3.5 py-1.5 text-xs">
           <span>Selanjutnya</span>
           <ChevronRightIcon size={15} />
         </button>
@@ -130,6 +161,7 @@ export function TimeCapsuleModal({
   capsule: TimeCapsuleData;
   onClose: () => void;
 }) {
+  useModalBehavior(onClose);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -141,13 +173,22 @@ export function TimeCapsuleModal({
   const status = getCapsuleCountdown(capsule, nowMs);
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#2A2730]/45 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="mv-paper-sheet max-w-md w-full p-6 relative">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Kapsul Waktu"
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-[#2A2730]/45 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="mv-paper-sheet max-w-md w-full p-6 relative"
+      >
         <button
           type="button"
           onClick={onClose}
           aria-label="Tutup kapsul waktu"
-          className="absolute top-4 right-4 p-1.5 rounded-full border border-[#E5DDD0] text-[#655E6E] hover:bg-[#F4EFE4] cursor-pointer"
+          className="absolute top-4 right-4 p-1.5 rounded-full border border-[#E5DDD0] text-[#655E6E] hover:bg-[#F4EFE4] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
         >
           <CloseCrossIcon size={16} />
         </button>
@@ -179,7 +220,7 @@ export function TimeCapsuleModal({
             <p className="text-xs font-semibold text-[#7A6B5D]">
               Baru dapat dibuka pada {status.formattedDate}
             </p>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-4 gap-2 tabular-nums">
               {[
                 { val: status.days, label: "Hari" },
                 { val: status.hours, label: "Jam" },
@@ -198,7 +239,7 @@ export function TimeCapsuleModal({
               ))}
             </div>
             <p className="text-xs text-[#686272] leading-relaxed">
-              Isi surat disegel sampai waktu hitung mundur selesai agar kejutan tetap utuh.
+              Isi surat disegel di sisi server sampai waktu hitung mundur selesai agar kejutan tetap utuh.
             </p>
           </div>
         ) : (
@@ -236,6 +277,7 @@ export function LanternGuestbookModal({
   onAddLantern: (lantern: WishingLantern) => void;
   onClose: () => void;
 }) {
+  useModalBehavior(onClose);
   const [senderName, setSenderName] = useState("");
   const [message, setMessage] = useState("");
   const [colorHex, setColorHex] = useState("#F2C96B");
@@ -262,13 +304,22 @@ export function LanternGuestbookModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#2A2730]/45 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="mv-paper-sheet max-w-lg w-full p-6 relative max-h-[90vh] overflow-y-auto">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Lentera Harapan dan Buku Tamu"
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-[#2A2730]/45 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="mv-paper-sheet max-w-lg w-full p-6 relative max-h-[90vh] overflow-y-auto overscroll-contain"
+      >
         <button
           type="button"
           onClick={onClose}
           aria-label="Tutup buku tamu lentera"
-          className="absolute top-4 right-4 p-1.5 rounded-full border border-[#E5DDD0] text-[#655E6E] hover:bg-[#F4EFE4] cursor-pointer"
+          className="absolute top-4 right-4 p-1.5 rounded-full border border-[#E5DDD0] text-[#655E6E] hover:bg-[#F4EFE4] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
         >
           <CloseCrossIcon size={16} />
         </button>
@@ -282,36 +333,41 @@ export function LanternGuestbookModal({
               Lentera Harapan & Buku Tamu
             </h3>
             <p className="text-xs text-[#686272]">
-              Setiap pesan yang kamu kirim langsung terbang menjadi lentera di langit pulau ini.
+              Setiap pesan yang kamu kirim langsung terbang menjadi lentera di langit dunia ini.
             </p>
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3 mt-4 pb-4 border-b border-[#ECE5D8]">
           <div>
-            <label className="block text-xs font-semibold text-[#4A4453] mb-1">
+            <label htmlFor="lantern-sender" className="block text-xs font-semibold text-[#4A4453] mb-1">
               Namamu
             </label>
             <input
+              id="lantern-sender"
+              name="senderName"
               type="text"
+              autoComplete="name"
               value={senderName}
               onChange={(e) => setSenderName(e.target.value)}
-              placeholder="Misal: Dinda (Sahabat SMA)"
+              placeholder="Misal: Dinda (Sahabat SMA)…"
               maxLength={40}
-              className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3.5 py-2 text-sm focus:outline-none focus:border-[#D85A7F]"
+              className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3.5 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-[#4A4453] mb-1">
+            <label htmlFor="lantern-msg" className="block text-xs font-semibold text-[#4A4453] mb-1">
               Pesan atau Doa Hangat
             </label>
             <textarea
+              id="lantern-msg"
+              name="message"
               rows={2}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
-              placeholder="Tuliskan ucapan selamat atau kenangan manis..."
+              placeholder="Tuliskan ucapan selamat atau kenangan manis…"
               maxLength={180}
-              className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3.5 py-2 text-sm focus:outline-none focus:border-[#D85A7F]"
+              className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3.5 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
             />
           </div>
           <div className="flex items-center justify-between gap-3">
@@ -328,7 +384,7 @@ export function LanternGuestbookModal({
                   aria-label={c.label}
                   onClick={() => setColorHex(c.hex)}
                   style={{ backgroundColor: c.hex }}
-                  className={`w-6 h-6 rounded-full border-2 cursor-pointer ${
+                  className={`w-6 h-6 rounded-full border-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2A2730] ${
                     colorHex === c.hex ? "border-[#2A2730] scale-110" : "border-white"
                   }`}
                 />
@@ -339,16 +395,20 @@ export function LanternGuestbookModal({
               <span>Terbangkan Lentera</span>
             </button>
           </div>
-          {error && <p className="text-xs text-[#B83B5E] font-medium">{error}</p>}
+          {error && (
+            <p role="alert" aria-live="polite" className="text-xs text-[#B83B5E] font-medium">
+              {error}
+            </p>
+          )}
         </form>
 
         <div className="mt-4 space-y-2.5">
-          <p className="text-xs font-semibold text-[#686272]">
+          <p className="text-xs font-semibold text-[#686272] tabular-nums">
             Lentera yang sudah terbang ({lanterns.length})
           </p>
           {lanterns.length === 0 ? (
             <p className="text-xs text-[#7A7384] py-3">
-              Belum ada lentera di pulau ini. Jadilah orang pertama yang menerbangkan doa baik!
+              Belum ada lentera di sini. Jadilah orang pertama yang menerbangkan doa baik!
             </p>
           ) : (
             lanterns.map((item) => (
@@ -360,12 +420,12 @@ export function LanternGuestbookModal({
                   className="w-3.5 h-3.5 rounded-full mt-1 shrink-0 border border-[#2A2730]/20"
                   style={{ backgroundColor: item.colorHex }}
                 />
-                <div className="text-xs">
+                <div className="text-xs min-w-0">
                   <div className="font-semibold text-[#2A2730]">
                     {item.senderName}{" "}
                     <span className="font-normal text-[#847D8F]">({item.createdAt})</span>
                   </div>
-                  <p className="text-[#4A4453] mt-0.5 leading-relaxed">{item.message}</p>
+                  <p className="text-[#4A4453] mt-0.5 leading-relaxed break-words">{item.message}</p>
                 </div>
               </div>
             ))
@@ -385,6 +445,7 @@ export function SharedWorldContributeModal({
   onSaveContribution: (slotIndex: number, patch: Partial<MemorySlot>) => void;
   onClose: () => void;
 }) {
+  useModalBehavior(onClose);
   const [slotIndex, setSlotIndex] = useState(0);
   const [authorName, setAuthorName] = useState("");
   const [title, setTitle] = useState(slots[0]?.title || "");
@@ -439,13 +500,22 @@ export function SharedWorldContributeModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#2A2730]/45 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="mv-paper-sheet max-w-md w-full p-6 relative max-h-[90vh] overflow-y-auto">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Shared World: Isi Kenangan Bersama"
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-[#2A2730]/45 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="mv-paper-sheet max-w-md w-full p-6 relative max-h-[90vh] overflow-y-auto overscroll-contain"
+      >
         <button
           type="button"
           onClick={onClose}
           aria-label="Tutup jendela kolaborasi"
-          className="absolute top-4 right-4 p-1.5 rounded-full border border-[#E5DDD0] text-[#655E6E] cursor-pointer"
+          className="absolute top-4 right-4 p-1.5 rounded-full border border-[#E5DDD0] text-[#655E6E] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
         >
           <CloseCrossIcon size={16} />
         </button>
@@ -459,23 +529,23 @@ export function SharedWorldContributeModal({
               Shared World: Isi Kenangan Bersama
             </h3>
             <p className="text-xs text-[#686272]">
-              Pilih salah satu bingkai di pulau ini untuk menambahkan foto dan ceritamu.
+              Pilih salah satu bingkai untuk menambahkan foto dan ceritamu.
             </p>
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 mt-3">
           <div>
-            <label className="block text-xs font-semibold text-[#4A4453] mb-1.5">
-              Pilih Bingkai di Pulau
-            </label>
-            <div className="grid grid-cols-2 gap-2">
+            <span className="block text-xs font-semibold text-[#4A4453] mb-1.5">
+              Pilih Bingkai Kenangan
+            </span>
+            <div className="grid grid-cols-2 gap-2 max-h-36 overflow-y-auto pr-1">
               {slots.map((s) => (
                 <button
                   key={s.id}
                   type="button"
                   onClick={() => handleSlotChange(s.slotIndex)}
-                  className={`text-left px-3 py-2 rounded-xl border text-xs font-medium cursor-pointer ${
+                  className={`text-left px-3 py-2 rounded-xl border text-xs font-medium cursor-pointer truncate ${
                     slotIndex === s.slotIndex
                       ? "bg-[#FBEEF1] border-[#D85A7F] text-[#2A2730]"
                       : "bg-[#FBF9F3] border-[#E5DDD0] text-[#655E6E]"
@@ -488,69 +558,294 @@ export function SharedWorldContributeModal({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#4A4453] mb-1">
-              Namamu (ditampilkan di bawah polaroid)
+            <label htmlFor="contrib-author" className="block text-xs font-semibold text-[#4A4453] mb-1">
+              Namamu
             </label>
             <input
+              id="contrib-author"
+              name="authorName"
               type="text"
+              autoComplete="name"
               value={authorName}
               onChange={(e) => setAuthorName(e.target.value)}
-              placeholder="Misal: Raka"
+              placeholder="Misal: Raka…"
               maxLength={40}
-              className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#4A4453] mb-1">
+            <label htmlFor="contrib-title" className="block text-xs font-semibold text-[#4A4453] mb-1">
               Judul Momen
             </label>
             <input
+              id="contrib-title"
+              name="memoryTitle"
               type="text"
+              autoComplete="off"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               maxLength={70}
-              className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#4A4453] mb-1">
+            <label htmlFor="contrib-photo" className="block text-xs font-semibold text-[#4A4453] mb-1">
               Ganti Foto Polaroid (Otomatis Diringankan)
             </label>
             <input
+              id="contrib-photo"
               type="file"
               accept="image/*"
               onChange={handlePhotoUpload}
               className="w-full text-xs file:mr-3 file:rounded-full file:border-0 file:bg-[#EEF4EC] file:px-3 file:py-1.5 file:font-semibold file:text-[#2E664B] cursor-pointer"
             />
-            {uploading && <p className="text-xs text-[#686272] mt-1">Menyesuaikan ukuran foto...</p>}
+            {uploading && <p className="text-xs text-[#686272] mt-1">Menyesuaikan ukuran foto…</p>}
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#4A4453] mb-1">
+            <label htmlFor="contrib-story" className="block text-xs font-semibold text-[#4A4453] mb-1">
               Cerita di Balik Foto
             </label>
             <textarea
+              id="contrib-story"
               rows={3}
               value={story}
               onChange={(e) => setStory(e.target.value)}
               maxLength={360}
-              className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
             />
           </div>
 
-          {feedback && <p className="text-xs text-[#B83B5E] font-medium">{feedback}</p>}
+          {feedback && (
+            <p role="alert" aria-live="polite" className="text-xs text-[#B83B5E] font-medium">
+              {feedback}
+            </p>
+          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={onClose} className="mv-btn-secondary px-4 py-2 text-xs">
               Batal
             </button>
             <button type="submit" className="mv-btn-meadow px-4 py-2 text-xs">
-              Simpan ke Pulau Bersama
+              Simpan ke Dunia Bersama
             </button>
           </div>
         </form>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Live Avatar & Time-of-Day Ambience Customizer Modal inside the 3D Viewer
+ */
+export function AvatarAndMoodModal({
+  avatar,
+  lightingMood,
+  onSave,
+  onClose,
+}: {
+  avatar: CharacterCustomization;
+  lightingMood: LightingMood;
+  onSave: (nextAvatar: CharacterCustomization, nextMood: LightingMood) => void;
+  onClose: () => void;
+}) {
+  useModalBehavior(onClose);
+  const [draftAvatar, setDraftAvatar] = useState<CharacterCustomization>(
+    avatar ?? DEFAULT_AVATAR
+  );
+  const [draftMood, setDraftMood] = useState<LightingMood>(lightingMood ?? "morning");
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Gaya Karakter dan Suasana Waktu"
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-[#2A2730]/45 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="mv-paper-sheet max-w-md w-full p-6 relative space-y-4 max-h-[90vh] overflow-y-auto overscroll-contain"
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Tutup pengaturan karakter"
+          className="absolute top-4 right-4 p-1.5 rounded-full border border-[#E5DDD0] text-[#655E6E] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
+        >
+          <CloseCrossIcon size={16} />
+        </button>
+
+        <div>
+          <h3 className="font-display text-xl font-semibold text-[#2A2730]">
+            Suasana Waktu & Gaya Karakter
+          </h3>
+          <p className="text-xs text-[#686272]">
+            Sesuaikan pencahayaan ruangan dan penampilan karakter Chibi-mu.
+          </p>
+        </div>
+
+        {/* Lighting Mood */}
+        <div>
+          <span className="block text-xs font-semibold text-[#4A4453] mb-1.5">
+            Pencahayaan Waktu Ruangan
+          </span>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: "morning", label: "Pagi Cerah" },
+                { id: "sunset", label: "Senja Emas" },
+                { id: "night", label: "Malam Hangat" },
+              ] as Array<{ id: LightingMood; label: string }>
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setDraftMood(m.id)}
+                className={`py-2 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                  draftMood === m.id
+                    ? "bg-[#2A2730] text-white border-[#2A2730]"
+                    : "bg-[#FBF9F3] text-[#4A4453] border-[#E5DDD0]"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Hair Style */}
+        <div>
+          <span className="block text-xs font-semibold text-[#4A4453] mb-1.5">Gaya Rambut</span>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: "bob", label: "Bob Poni" },
+                { id: "ponytail", label: "Kuncir Kuda" },
+                { id: "short-tuft", label: "Pendek Jambul" },
+              ] as Array<{ id: HairStyleId; label: string }>
+            ).map((h) => (
+              <button
+                key={h.id}
+                type="button"
+                onClick={() => setDraftAvatar({ ...draftAvatar, hairStyle: h.id })}
+                className={`py-2 px-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                  draftAvatar.hairStyle === h.id
+                    ? "bg-[#FBEEF1] text-[#D85A7F] border-[#D85A7F]"
+                    : "bg-[#FBF9F3] text-[#4A4453] border-[#E5DDD0]"
+                }`}
+              >
+                {h.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Accessory */}
+        <div>
+          <span className="block text-xs font-semibold text-[#4A4453] mb-1.5">
+            Aksesori Kepala & Wajah
+          </span>
+          <div className="grid grid-cols-4 gap-1.5">
+            {(
+              [
+                { id: "beret", label: "Baret" },
+                { id: "bow", label: "Pita" },
+                { id: "glasses", label: "Kacamata" },
+                { id: "none", label: "Polos" },
+              ] as Array<{ id: AvatarAccessoryId; label: string }>
+            ).map((acc) => (
+              <button
+                key={acc.id}
+                type="button"
+                onClick={() => setDraftAvatar({ ...draftAvatar, accessory: acc.id })}
+                className={`py-1.5 px-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                  draftAvatar.accessory === acc.id
+                    ? "bg-[#FBEEF1] text-[#D85A7F] border-[#D85A7F]"
+                    : "bg-[#FBF9F3] text-[#4A4453] border-[#E5DDD0]"
+                }`}
+              >
+                {acc.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Coat, Hair & Skin Swatches */}
+        <div className="grid grid-cols-3 gap-3">
+          <div>
+            <span className="block text-[11px] font-semibold text-[#655E6E] mb-1">Pakaian</span>
+            <div className="flex flex-wrap gap-1.5">
+              {["#D85A7F", "#4E9A76", "#6C72B8", "#E06D53", "#8C6246"].map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  aria-label={`Warna pakaian ${hex}`}
+                  onClick={() => setDraftAvatar({ ...draftAvatar, coatColor: hex })}
+                  style={{ backgroundColor: hex }}
+                  className={`w-6 h-6 rounded-full border-2 cursor-pointer ${
+                    draftAvatar.coatColor === hex ? "border-[#2A2730] scale-110" : "border-white"
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <span className="block text-[11px] font-semibold text-[#655E6E] mb-1">Rambut</span>
+            <div className="flex flex-wrap gap-1.5">
+              {["#262024", "#46312A", "#7C4D34", "#C88E4B"].map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  aria-label={`Warna rambut ${hex}`}
+                  onClick={() => setDraftAvatar({ ...draftAvatar, hairColor: hex })}
+                  style={{ backgroundColor: hex }}
+                  className={`w-6 h-6 rounded-full border-2 cursor-pointer ${
+                    draftAvatar.hairColor === hex ? "border-[#2A2730] scale-110" : "border-white"
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <span className="block text-[11px] font-semibold text-[#655E6E] mb-1">Kulit</span>
+            <div className="flex flex-wrap gap-1.5">
+              {["#FFE8D6", "#F3CFB3", "#D9A682"].map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  aria-label={`Warna kulit ${hex}`}
+                  onClick={() => setDraftAvatar({ ...draftAvatar, skinTone: hex })}
+                  style={{ backgroundColor: hex }}
+                  className={`w-6 h-6 rounded-full border-2 cursor-pointer ${
+                    draftAvatar.skinTone === hex ? "border-[#2A2730] scale-110" : "border-white"
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-2 border-t border-[#ECE5D8]">
+          <button type="button" onClick={onClose} className="mv-btn-secondary px-4 py-2 text-xs">
+            Batal
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onSave(draftAvatar, draftMood);
+              onClose();
+            }}
+            className="mv-btn-primary px-5 py-2 text-xs"
+          >
+            Terapkan Perubahan
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -563,6 +858,7 @@ export function CheckoutPassModal({
   tier: PassTier;
   onClose: () => void;
 }) {
+  useModalBehavior(onClose);
   const [includeNfcTag, setIncludeNfcTag] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
 
@@ -574,16 +870,16 @@ export function CheckoutPassModal({
       name: "Starter Island",
       basePrice: 0,
       period: "Gratis Selamanya",
-      perks: ["1 Pulau Dasar", "Hingga 15 foto & cerita", "1 Time Capsule aktif"],
+      perks: ["1 Dunia Dasar", "Hingga 15 foto & cerita", "1 Time Capsule aktif"],
     },
     celebration: {
       name: "Gift & Celebration Pass",
       basePrice: 69000,
       period: "Sekali Bayar per Acara",
       perks: [
-        "Pilihan pulau Ulang Tahun, Wisuda, atau Pasangan",
+        "Pilihan ruangan Ulang Tahun, Kamar Kuliah, atau Taman Pasangan",
         "Mode Kotak Kado 3D berpita & tiup lilin interaktif",
-        "Hingga 50 foto, rekaman suara, & tanpa lencana promosi",
+        "Hingga 50 foto album, rekaman suara, & dekorasi kucing/gitar",
       ],
     },
     wedding: {
@@ -601,7 +897,7 @@ export function CheckoutPassModal({
       basePrice: 29000,
       period: "Per Bulan (atau Rp 249.000/tahun)",
       perks: [
-        "Pulau & Memory Portal tak terbatas sepanjang tahun",
+        "Dunia & Memory Portal tak terbatas sepanjang tahun",
         "Shared World hingga 10 anggota keluarga inti",
         "Cadangan arsip kenangan resolusi tinggi kapan saja",
       ],
@@ -612,13 +908,22 @@ export function CheckoutPassModal({
   const total = info.basePrice + (includeNfcTag ? 69000 : 0);
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#2A2730]/45 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="mv-paper-sheet max-w-md w-full p-6 relative">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={info.name}
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-[#2A2730]/45 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="mv-paper-sheet max-w-md w-full p-6 relative"
+      >
         <button
           type="button"
           onClick={onClose}
           aria-label="Tutup rincian paket"
-          className="absolute top-4 right-4 p-1.5 rounded-full border border-[#E5DDD0] text-[#655E6E] cursor-pointer"
+          className="absolute top-4 right-4 p-1.5 rounded-full border border-[#E5DDD0] text-[#655E6E] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
         >
           <CloseCrossIcon size={16} />
         </button>
@@ -654,12 +959,12 @@ export function CheckoutPassModal({
               Tambah Gantungan Kunci Akrilik NFC (+Rp 69.000)
             </strong>
             <span className="text-[#686272]">
-              Cetak suvenir fisik yang langsung membuka pulau 3D ini saat ditempel ke ponsel penerima.
+              Cetak suvenir fisik yang langsung membuka ruangan 3D ini saat ditempel ke ponsel penerima.
             </span>
           </span>
         </label>
 
-        <div className="mv-stamp-card p-3.5 flex items-center justify-between mb-4">
+        <div className="mv-stamp-card p-3.5 flex items-center justify-between mb-4 tabular-nums">
           <span className="text-xs font-semibold text-[#655E6E]">Total Pembayaran QRIS / E-Wallet</span>
           <span className="font-display text-xl font-bold text-[#2A2730]">
             Rp {total.toLocaleString("id-ID")}
@@ -672,7 +977,7 @@ export function CheckoutPassModal({
               Mode Pratinjau Aktif — Seluruh fitur {info.name} sudah dapat langsung kamu coba gratis di halaman Pembuat Dunia!
             </p>
             <Link href="/create" className="mv-btn-meadow px-4 py-2 text-xs w-full">
-              Lanjut Bangun Pulau Sekarang
+              Lanjut Bangun Dunia Sekarang
             </Link>
           </div>
         ) : (
@@ -681,7 +986,7 @@ export function CheckoutPassModal({
             onClick={() => setConfirmed(true)}
             className="mv-btn-primary w-full py-2.5 text-sm"
           >
-            Aktifkan Paket & Mulai Buat Pulau
+            Aktifkan Paket & Mulai Buat Dunia
           </button>
         )}
       </div>

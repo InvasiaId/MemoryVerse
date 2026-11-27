@@ -1,6 +1,12 @@
 import { create } from "zustand";
 import { CURATED_WORLDS } from "@/lib/sampleWorlds";
-import { MemorySlot, MemoryWorld, WishingLantern } from "@/types/memory";
+import {
+  CharacterCustomization,
+  LightingMood,
+  MemorySlot,
+  MemoryWorld,
+  WishingLantern,
+} from "@/types/memory";
 
 const STORAGE_KEY = "memoryverse_user_worlds_v1";
 
@@ -22,8 +28,6 @@ function saveStoredWorlds(worlds: MemoryWorld[]): boolean {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(worlds));
     return true;
   } catch {
-    // Edge case: QuotaExceededError when user uploads several large images/audio clips.
-    // Trim oldest custom voice blobs first so world creation never crashes.
     try {
       const trimmed = worlds.map((w) => ({
         ...w,
@@ -44,23 +48,55 @@ function saveStoredWorlds(worlds: MemoryWorld[]): boolean {
 interface MemoryStoreState {
   hydrated: boolean;
   userWorlds: MemoryWorld[];
-  hydrate: () => void;
+  hydrate: () => Promise<void>;
   getAllWorlds: () => MemoryWorld[];
   getWorldById: (id: string) => MemoryWorld | undefined;
-  saveWorld: (world: MemoryWorld) => void;
+  fetchServerWorld: (id: string) => Promise<MemoryWorld | null>;
+  verifyServerPin: (id: string, pin: string) => Promise<{ valid: boolean; world?: MemoryWorld }>;
+  saveWorld: (world: MemoryWorld) => Promise<void>;
+  deleteWorld: (id: string) => Promise<void>;
   addLantern: (worldId: string, lantern: WishingLantern) => void;
   addSharedMemory: (worldId: string, slotIndex: number, updated: Partial<MemorySlot>) => void;
   toggleCandles: (worldId: string, lit: boolean) => void;
+  updateLightingMood: (worldId: string, mood: LightingMood) => void;
+  updateAvatar: (worldId: string, avatar: CharacterCustomization) => void;
 }
 
 export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
   hydrated: false,
   userWorlds: [],
 
-  hydrate: () => {
-    if (get().hydrated) return;
-    const stored = loadStoredWorlds();
-    set({ userWorlds: stored, hydrated: true });
+  hydrate: async () => {
+    if (!get().hydrated) {
+      const stored = loadStoredWorlds();
+      set({ userWorlds: stored, hydrated: true });
+    }
+
+    // Sync with server DB when running on Node / Vercel / Local Server
+    try {
+      const res = await fetch("/api/worlds", { cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as { worlds?: MemoryWorld[] };
+        if (Array.isArray(data.worlds) && data.worlds.length > 0) {
+          const local = get().userWorlds;
+          const mergedMap = new Map<string, MemoryWorld>();
+          for (const lw of local) mergedMap.set(lw.id, lw);
+          for (const sw of data.worlds) {
+            const existingLocal = mergedMap.get(sw.id);
+            // Keep local pinCode for owner editing if local already has it
+            mergedMap.set(
+              sw.id,
+              existingLocal?.pinCode ? { ...sw, pinCode: existingLocal.pinCode } : sw
+            );
+          }
+          const merged = Array.from(mergedMap.values());
+          saveStoredWorlds(merged);
+          set({ userWorlds: merged });
+        }
+      }
+    } catch {
+      // Static hosting mode (e.g. GitHub Pages): local store remains authoritative
+    }
   },
 
   getAllWorlds: () => {
@@ -75,11 +111,73 @@ export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
     return all.find((w) => w.id === id || w.slug === id);
   },
 
-  saveWorld: (world: MemoryWorld) => {
+  fetchServerWorld: async (id: string) => {
+    try {
+      const res = await fetch(`/api/worlds/${encodeURIComponent(id)}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { world?: MemoryWorld };
+      if (!data.world) return null;
+      const existing = get().userWorlds.filter((w) => w.id !== data.world!.id);
+      const next = [data.world, ...existing];
+      set({ userWorlds: next });
+      return data.world;
+    } catch {
+      return null;
+    }
+  },
+
+  verifyServerPin: async (id: string, pin: string) => {
+    try {
+      const res = await fetch(`/api/worlds/${encodeURIComponent(id)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin }),
+      });
+      if (!res.ok) {
+        return { valid: false };
+      }
+      const data = (await res.json()) as { valid: boolean; world?: MemoryWorld };
+      if (data.valid && data.world) {
+        const existing = get().userWorlds.filter((w) => w.id !== data.world!.id);
+        set({ userWorlds: [data.world, ...existing] });
+      }
+      return data;
+    } catch {
+      return { valid: false };
+    }
+  },
+
+  saveWorld: async (world: MemoryWorld) => {
     const existing = get().userWorlds.filter((w) => w.id !== world.id);
     const next = [world, ...existing];
     saveStoredWorlds(next);
     set({ userWorlds: next });
+
+    try {
+      await fetch("/api/worlds", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ world }),
+      });
+    } catch {
+      // Offline / static fallback already saved locally
+    }
+  },
+
+  deleteWorld: async (id: string) => {
+    const next = get().userWorlds.filter((w) => w.id !== id);
+    saveStoredWorlds(next);
+    set({ userWorlds: next });
+
+    try {
+      await fetch(`/api/worlds/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+    } catch {
+      // Ignore on static hosting
+    }
   },
 
   addLantern: (worldId: string, lantern: WishingLantern) => {
@@ -89,7 +187,16 @@ export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
       ...target,
       lanterns: [lantern, ...target.lanterns],
     };
-    get().saveWorld(updated);
+    const existing = get().userWorlds.filter((w) => w.id !== worldId);
+    const next = [updated, ...existing];
+    saveStoredWorlds(next);
+    set({ userWorlds: next });
+
+    fetch(`/api/worlds/${encodeURIComponent(worldId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ addLantern: lantern }),
+    }).catch(() => {});
   },
 
   addSharedMemory: (worldId: string, slotIndex: number, patch: Partial<MemorySlot>) => {
@@ -98,12 +205,52 @@ export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
     const updatedMemories = target.memories.map((slot) =>
       slot.slotIndex === slotIndex ? { ...slot, ...patch } : slot
     );
-    get().saveWorld({ ...target, memories: updatedMemories });
+    const updated = { ...target, memories: updatedMemories };
+    const existing = get().userWorlds.filter((w) => w.id !== worldId);
+    const next = [updated, ...existing];
+    saveStoredWorlds(next);
+    set({ userWorlds: next });
+
+    fetch(`/api/worlds/${encodeURIComponent(worldId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ updateSlot: { slotIndex, patch } }),
+    }).catch(() => {});
   },
 
   toggleCandles: (worldId: string, lit: boolean) => {
     const target = get().getWorldById(worldId);
     if (!target) return;
-    get().saveWorld({ ...target, candlesLit: lit });
+    const updated = { ...target, candlesLit: lit };
+    const existing = get().userWorlds.filter((w) => w.id !== worldId);
+    const next = [updated, ...existing];
+    saveStoredWorlds(next);
+    set({ userWorlds: next });
+
+    fetch(`/api/worlds/${encodeURIComponent(worldId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ candlesLit: lit }),
+    }).catch(() => {});
+  },
+
+  updateLightingMood: (worldId: string, mood: LightingMood) => {
+    const target = get().getWorldById(worldId);
+    if (!target) return;
+    const updated = { ...target, lightingMood: mood };
+    const existing = get().userWorlds.filter((w) => w.id !== worldId);
+    const next = [updated, ...existing];
+    saveStoredWorlds(next);
+    set({ userWorlds: next });
+  },
+
+  updateAvatar: (worldId: string, avatar: CharacterCustomization) => {
+    const target = get().getWorldById(worldId);
+    if (!target) return;
+    const updated = { ...target, avatar };
+    const existing = get().userWorlds.filter((w) => w.id !== worldId);
+    const next = [updated, ...existing];
+    saveStoredWorlds(next);
+    set({ userWorlds: next });
   },
 }));

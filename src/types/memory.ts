@@ -15,10 +15,31 @@ export type MelodyId =
   | "campus-rain"
   | "chapel-breeze";
 
-export interface Vec3Tuple {
-  0: number;
-  1: number;
-  2: number;
+export type ViewDimensionMode = "2.5d" | "3d";
+
+export type LightingMood = "morning" | "sunset" | "night";
+
+export type EnvironmentKind = "indoor-room" | "hybrid-parlor" | "courtyard-pavilion";
+
+export type HairStyleId = "bob" | "ponytail" | "short-tuft";
+
+export type AvatarAccessoryId = "beret" | "bow" | "glasses" | "none";
+
+export type DecorPropId = "sleeping-cat" | "acoustic-guitar" | "star-telescope" | "tea-picnic" | "flower-vase";
+
+export interface CharacterCustomization {
+  skinTone: string;
+  hairStyle: HairStyleId;
+  hairColor: string;
+  coatColor: string;
+  accessory: AvatarAccessoryId;
+}
+
+export interface ObstacleBox {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
 }
 
 export interface MemorySlot {
@@ -32,6 +53,7 @@ export interface MemorySlot {
   imageUrl: string;
   voiceNoteUrl?: string;
   voiceNoteLabel?: string;
+  mountStyle?: "wall" | "easel" | "album";
   position: [number, number, number];
   rotationY: number;
   cameraPos: [number, number, number];
@@ -45,6 +67,7 @@ export interface TimeCapsuleData {
   sealedHint: string;
   secretLetter: string;
   secretImageUrl?: string;
+  isRedactedByServer?: boolean;
 }
 
 export interface PortalConnection {
@@ -78,9 +101,14 @@ export interface MemoryWorld {
   passTier: PassTier;
   privacyMode: PrivacyMode;
   pinCode?: string;
+  pinVerifiedToken?: string;
+  requiresServerPin?: boolean;
   giftWrapEnabled: boolean;
   sharedWorldEnabled: boolean;
   melodyId: MelodyId;
+  lightingMood?: LightingMood;
+  avatar?: CharacterCustomization;
+  decorProps?: DecorPropId[];
   candlesLit: boolean;
   memories: MemorySlot[];
   timeCapsule: TimeCapsuleData;
@@ -93,6 +121,7 @@ export interface MemoryWorld {
 export interface MapThemeConfig {
   id: LifeMapId;
   name: string;
+  environmentKind: EnvironmentKind;
   periodLabel: string;
   tagline: string;
   recommendedPass: PassTier;
@@ -105,21 +134,42 @@ export interface MapThemeConfig {
     sunColor: string;
     grassTop: string;
     earthRim: string;
+    wallPrimary: string;
+    wallTrim: string;
+    floorPrimary: string;
     accent: string;
     secondary: string;
   };
+  walkBounds: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+  };
+  obstacles: ObstacleBox[];
+  spawnPos: [number, number];
   defaultCameraPos: [number, number, number];
   defaultCameraTarget: [number, number, number];
   capsulePos: [number, number, number];
   capsuleCameraPos: [number, number, number];
   portalPos: [number, number, number];
   cassettePos: [number, number, number];
+  albumBookPos?: [number, number, number];
   hotspotTemplates: Array<{
     slotIndex: number;
     hotspotLabel: string;
+    mountStyle: "wall" | "easel";
     position: [number, number, number];
     rotationY: number;
     cameraPos: [number, number, number];
     cameraTarget: [number, number, number];
   }>;
 }
+
+export const DEFAULT_AVATAR: CharacterCustomization = {
+  skinTone: "#FFE8D6",
+  hairStyle: "bob",
+  hairColor: "#46312A",
+  coatColor: "#D85A7F",
+  accessory: "beret",
+};

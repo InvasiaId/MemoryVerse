@@ -62,6 +62,14 @@ h4,
     transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
     cursor: pointer;
     white-space: nowrap;
+    touch-action: manipulation;
+  }
+
+  .mv-btn-primary:focus-visible,
+  .mv-btn-secondary:focus-visible,
+  .mv-btn-meadow:focus-visible {
+    outline: 2px solid var(--mv-berry);
+    outline-offset: 2px;
   }
 
   .mv-btn-primary:hover {
@@ -93,6 +101,14 @@ h4,
     transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
     cursor: pointer;
     white-space: nowrap;
+    touch-action: manipulation;
+  }
+
+  .mv-btn-primary:focus-visible,
+  .mv-btn-secondary:focus-visible,
+  .mv-btn-meadow:focus-visible {
+    outline: 2px solid var(--mv-berry);
+    outline-offset: 2px;
   }
 
   .mv-btn-secondary:hover {

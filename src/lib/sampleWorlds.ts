@@ -26,6 +26,7 @@ function buildSlots(
       authorName: item.authorName,
       imageUrl: item.imageUrl,
       voiceNoteLabel: item.voiceNoteLabel,
+      mountStyle: tpl.mountStyle,
       position: tpl.position,
       rotationY: tpl.rotationY,
       cameraPos: tpl.cameraPos,
@@ -47,6 +48,15 @@ export const CURATED_WORLDS: MemoryWorld[] = [
     giftWrapEnabled: false,
     sharedWorldEnabled: true,
     melodyId: "meadow-waltz",
+    lightingMood: "sunset",
+    avatar: {
+      skinTone: "#FFE8D6",
+      hairStyle: "ponytail",
+      hairColor: "#46312A",
+      coatColor: "#D85A7F",
+      accessory: "bow",
+    },
+    decorProps: ["tea-picnic", "flower-vase"],
     candlesLit: false,
     memories: buildSlots("sweetheart-garden", [
       {
@@ -133,6 +143,15 @@ export const CURATED_WORLDS: MemoryWorld[] = [
     giftWrapEnabled: true,
     sharedWorldEnabled: true,
     melodyId: "music-box-dawn",
+    lightingMood: "morning",
+    avatar: {
+      skinTone: "#FFE8D6",
+      hairStyle: "bob",
+      hairColor: "#5C3C2E",
+      coatColor: "#E06D53",
+      accessory: "beret",
+    },
+    decorProps: ["sleeping-cat", "flower-vase"],
     candlesLit: true,
     memories: buildSlots("birthday-bakery", [
       {
@@ -211,6 +230,15 @@ export const CURATED_WORLDS: MemoryWorld[] = [
     giftWrapEnabled: false,
     sharedWorldEnabled: true,
     melodyId: "campus-rain",
+    lightingMood: "sunset",
+    avatar: {
+      skinTone: "#F6D5BE",
+      hairStyle: "short-tuft",
+      hairColor: "#2C2428",
+      coatColor: "#4E9A76",
+      accessory: "glasses",
+    },
+    decorProps: ["acoustic-guitar"],
     candlesLit: false,
     memories: buildSlots("classroom-breeze", [
       {
@@ -288,6 +316,15 @@ export const CURATED_WORLDS: MemoryWorld[] = [
     giftWrapEnabled: false,
     sharedWorldEnabled: false,
     melodyId: "campus-rain",
+    lightingMood: "night",
+    avatar: {
+      skinTone: "#FFE8D6",
+      hairStyle: "bob",
+      hairColor: "#3D2B26",
+      coatColor: "#6C72B8",
+      accessory: "beret",
+    },
+    decorProps: ["sleeping-cat", "acoustic-guitar", "star-telescope"],
     candlesLit: false,
     memories: buildSlots("campus-loft", [
       {
@@ -354,6 +391,15 @@ export const CURATED_WORLDS: MemoryWorld[] = [
     giftWrapEnabled: false,
     sharedWorldEnabled: true,
     melodyId: "chapel-breeze",
+    lightingMood: "morning",
+    avatar: {
+      skinTone: "#FFE8D6",
+      hairStyle: "ponytail",
+      hairColor: "#3D2B26",
+      coatColor: "#C85A7C",
+      accessory: "bow",
+    },
+    decorProps: ["flower-vase"],
     candlesLit: false,
     memories: buildSlots("eternal-chapel", [
       {

@@ -1,6 +1,12 @@
 import { ILLUSTRATED_POLAROIDS } from "@/lib/artwork";
 import { MAP_THEMES } from "@/lib/maps";
-import { MemoryWorld } from "@/types/memory";
+import {
+  CharacterCustomization,
+  DEFAULT_AVATAR,
+  DecorPropId,
+  LightingMood,
+  MemoryWorld,
+} from "@/types/memory";
 
 const MAX_SAFE_QUERY_CHARS = 6500;
 
@@ -9,6 +15,8 @@ const FALLBACK_ART_BY_INDEX = [
   ILLUSTRATED_POLAROIDS.birthdayCake,
   ILLUSTRATED_POLAROIDS.classroomDesk,
   ILLUSTRATED_POLAROIDS.campusDeskNight,
+  ILLUSTRATED_POLAROIDS.rainyStop,
+  ILLUSTRATED_POLAROIDS.weddingArch,
 ];
 
 export function encodeUtf8ToBase64Url(input: string): string {
@@ -57,6 +65,9 @@ interface CompactWorldPayload {
   gw: 0 | 1;
   sw: 0 | 1;
   ml: MemoryWorld["melodyId"];
+  lm?: LightingMood;
+  av?: CharacterCustomization;
+  dp?: DecorPropId[];
   cl: 0 | 1;
   mem: Array<{
     t: string;
@@ -123,10 +134,13 @@ export function serializeWorldForUrl(world: MemoryWorld): {
     gw: world.giftWrapEnabled ? 1 : 0,
     sw: world.sharedWorldEnabled ? 1 : 0,
     ml: world.melodyId,
+    lm: world.lightingMood ?? "morning",
+    av: world.avatar,
+    dp: world.decorProps,
     cl: world.candlesLit ? 1 : 0,
-    mem: world.memories.slice(0, 6).map((slot, idx) => ({
+    mem: world.memories.slice(0, 16).map((slot, idx) => ({
       t: slot.title.slice(0, 80),
-      s: slot.story.slice(0, 400),
+      s: slot.story.slice(0, 380),
       d: slot.dateLabel.slice(0, 40),
       a: slot.authorName.slice(0, 40),
       img: packImageRef(slot.imageUrl, idx, stripHeavyBinary),
@@ -137,14 +151,18 @@ export function serializeWorldForUrl(world: MemoryWorld): {
       u: world.timeCapsule.unlockAtIso,
       rn: world.timeCapsule.recipientName.slice(0, 60),
       sh: world.timeCapsule.sealedHint.slice(0, 140),
-      sl: world.timeCapsule.secretLetter.slice(0, 500),
+      // Do NOT embed secret letter in client URL if capsule is locked in the future!
+      sl:
+        Date.parse(world.timeCapsule.unlockAtIso) <= Date.now()
+          ? world.timeCapsule.secretLetter.slice(0, 450)
+          : "",
     },
     p: {
       e: world.portal.enabled ? 1 : 0,
       tw: world.portal.targetWorldId,
       pl: world.portal.portalLabel.slice(0, 60),
     },
-    ln: world.lanterns.slice(0, 8).map((l) => ({
+    ln: world.lanterns.slice(0, 10).map((l) => ({
       sn: l.senderName.slice(0, 40),
       msg: l.message.slice(0, 160),
       c: l.colorHex,
@@ -171,22 +189,28 @@ export function deserializeWorldFromUrl(token: string): MemoryWorld | null {
     }
 
     const theme = MAP_THEMES[parsed.m];
-    const memories = theme.hotspotTemplates.map((tpl, idx) => {
-      const m = parsed.mem?.[idx];
+    const rawMem = Array.isArray(parsed.mem) && parsed.mem.length > 0 ? parsed.mem : [];
+    const totalCount = Math.max(theme.hotspotTemplates.length, rawMem.length);
+
+    const memories = Array.from({ length: totalCount }, (_, idx) => {
+      const tpl = theme.hotspotTemplates[idx];
+      const fallbackTpl = theme.hotspotTemplates[idx % theme.hotspotTemplates.length];
+      const m = rawMem[idx];
       return {
         id: `${parsed.id}-slot-${idx}`,
         slotIndex: idx,
-        hotspotLabel: tpl.hotspotLabel,
+        hotspotLabel: tpl ? tpl.hotspotLabel : `Halaman Album #${idx + 1}`,
+        mountStyle: tpl ? tpl.mountStyle : ("album" as const),
         title: m?.t || `Kenangan ${idx + 1}`,
         story: m?.s || "",
         dateLabel: m?.d || "Momen Spesial",
         authorName: m?.a || parsed.cn || "Sahabat",
         imageUrl: unpackImageRef(m?.img || "", idx),
         voiceNoteLabel: m?.vl,
-        position: tpl.position,
-        rotationY: tpl.rotationY,
-        cameraPos: tpl.cameraPos,
-        cameraTarget: tpl.cameraTarget,
+        position: tpl ? tpl.position : ([0, 0.85, 0] as [number, number, number]),
+        rotationY: tpl ? tpl.rotationY : 0,
+        cameraPos: tpl ? tpl.cameraPos : fallbackTpl.cameraPos,
+        cameraTarget: tpl ? tpl.cameraTarget : fallbackTpl.cameraTarget,
       };
     });
 
@@ -203,6 +227,9 @@ export function deserializeWorldFromUrl(token: string): MemoryWorld | null {
       giftWrapEnabled: parsed.gw === 1,
       sharedWorldEnabled: parsed.sw === 1,
       melodyId: parsed.ml || "music-box-dawn",
+      lightingMood: parsed.lm ?? "morning",
+      avatar: parsed.av ?? { ...DEFAULT_AVATAR, coatColor: theme.palette.accent },
+      decorProps: parsed.dp ?? [],
       candlesLit: parsed.cl === 1,
       memories,
       timeCapsule: {

@@ -27,29 +27,34 @@ import { getCapsuleCountdown } from "@/lib/capsule";
 import { LIFE_MAP_LIST, MAP_THEMES } from "@/lib/maps";
 import { CURATED_WORLDS } from "@/lib/sampleWorlds";
 import { useMemoryStore } from "@/store/useMemoryStore";
-import { LifeMapId, PassTier } from "@/types/memory";
+import { LifeMapId, PassTier, ViewDimensionMode } from "@/types/memory";
 
 export default function LandingPage() {
   const router = useRouter();
   const hydrate = useMemoryStore((s) => s.hydrate);
+  const deleteWorld = useMemoryStore((s) => s.deleteWorld);
   const userWorlds = useMemoryStore((s) => s.userWorlds);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Interactive Hero state
+  // Interactive Hero state (defaults to Indoor Cozy Bedroom & Study Loft!)
+  const [heroMapId, setHeroMapId] = useState<LifeMapId>("campus-loft");
+  const [heroViewMode, setHeroViewMode] = useState<ViewDimensionMode>("2.5d");
   const [heroInteractionCard, setHeroInteractionCard] = useState<{
     badge: string;
     title: string;
     body: string;
   }>({
-    badge: "Coba Ketuk Objek di Pulau",
-    title: "Payung Kuning di Halte Dago (14 Oktober 2022)",
-    body: "Ketuk bingkai foto, pemutar kaset, atau peti Time Capsule di panggung 3D untuk merasakan langsung bagaimana ceritamu disimpan.",
+    badge: "Gerakkan Karakter (WASD / Ketuk Lantai)",
+    title: "Kamar Rantau & Langkah Pertama",
+    body: "Gunakan tombol WASD, panah, atau ketuk lantai ruangan untuk menggerakkan karakter Chibi-mu dalam Mode 2.5D maupun Mode 3D.",
   });
-  const [heroSlotIdx, setHeroSlotIdx] = useState<number | null>(0);
+  const [heroSlotIdx, setHeroSlotIdx] = useState<number | null>(null);
   const [heroFocus, setHeroFocus] = useState<CameraFocusTarget>({ kind: "overview" });
   const [heroPlayingCassette, setHeroPlayingCassette] = useState(false);
 
   // Section 4 Life-Stage Map Switcher state
   const [showcaseMapId, setShowcaseMapId] = useState<LifeMapId>("birthday-bakery");
+  const [showcaseViewMode, setShowcaseViewMode] = useState<ViewDimensionMode>("2.5d");
   const [checkoutTier, setCheckoutTier] = useState<PassTier | null>(null);
   // Deterministic initial timestamp avoids SSR -> Client hydration mismatch on live countdown
   const [nowMs, setNowMs] = useState<number | null>(null);
@@ -64,7 +69,10 @@ export default function LandingPage() {
     };
   }, [hydrate]);
 
-  const heroWorld = CURATED_WORLDS[0]; // Sweetheart Garden
+  const heroWorld = useMemo(
+    () => CURATED_WORLDS.find((w) => w.mapId === heroMapId) ?? CURATED_WORLDS[3],
+    [heroMapId]
+  );
   const showcaseWorld = useMemo(
     () => CURATED_WORLDS.find((w) => w.mapId === showcaseMapId) ?? CURATED_WORLDS[1],
     [showcaseMapId]
@@ -95,20 +103,20 @@ export default function LandingPage() {
               </h1>
 
               <p className="text-base sm:text-lg text-[#554E5E] leading-relaxed max-w-[58ch]">
-                Pilih pulau sesuai babak hidupmu, tempelkan foto polaroid, rekaman suara, dan kapsul waktu dalam tiga menit. Bagikan ke orang tersayang lewat satu tautan tanpa perlu mengunduh aplikasi.
+                Bangun ruangan hangat maupun halaman taman sesuai babak hidupmu, gerakkan karakter dalam mode 2.5D atau 3D, lalu tempelkan foto, suara, dan kapsul waktu untuk dibagikan lewat satu tautan.
               </p>
 
               <div className="flex flex-wrap items-center gap-3.5 pt-1">
                 <Link href="/create" className="mv-btn-primary px-6 py-3.5 text-sm sm:text-base">
                   <PlusFrameIcon size={19} />
-                  <span>Bangun Pulau Pertamamu</span>
+                  <span>Bangun Duniamu Gratis</span>
                 </Link>
                 <Link
-                  href="/world?id=birthday-bakery"
+                  href={`/world?id=${heroWorld.id}`}
                   className="mv-btn-secondary px-5 py-3.5 text-sm sm:text-base"
                 >
                   <PlayStoryIcon size={16} className="text-[#D85A7F]" />
-                  <span>Buka Contoh Kado 3D</span>
+                  <span>Jelajahi Layar Penuh</span>
                 </Link>
               </div>
 
@@ -131,11 +139,70 @@ export default function LandingPage() {
             {/* Right Interactive 3D Hero Stage */}
             <div className="lg:col-span-6 order-1 lg:order-2 space-y-3">
               <div className="mv-paper-sheet p-2.5 sm:p-3">
-                <div className="h-[330px] sm:h-[395px] w-full rounded-2xl overflow-hidden relative border border-[#E5DDD0]">
+                {/* Quick scene & 2.5D/3D bar above Hero Diorama */}
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2 px-1">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {[
+                      { id: "campus-loft" as LifeMapId, label: "Kamar Studio" },
+                      { id: "birthday-bakery" as LifeMapId, label: "Kafe Pesta" },
+                      { id: "classroom-breeze" as LifeMapId, label: "Ruang Kelas" },
+                      { id: "sweetheart-garden" as LifeMapId, label: "Taman Pondok" },
+                    ].map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          cozyAudio.playFoley("click");
+                          setHeroMapId(item.id);
+                          setHeroSlotIdx(null);
+                          setHeroFocus({ kind: "overview" });
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
+                          heroMapId === item.id
+                            ? "bg-[#FBEEF1] text-[#D85A7F] border-[#D85A7F]"
+                            : "bg-[#FBF9F3] text-[#554E5E] border-[#E5DDD0] hover:bg-[#F4EFE4]"
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="inline-flex rounded-full bg-[#FBF9F3] border border-[#D5CBBD] p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeroFocus({ kind: "overview" });
+                        setHeroViewMode("2.5d");
+                      }}
+                      className={`px-2.5 py-0.5 rounded-full cursor-pointer ${
+                        heroViewMode === "2.5d" ? "bg-[#2A2730] text-white" : "text-[#554E5E]"
+                      }`}
+                    >
+                      2.5D
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeroFocus({ kind: "overview" });
+                        setHeroViewMode("3d");
+                      }}
+                      className={`px-2.5 py-0.5 rounded-full cursor-pointer ${
+                        heroViewMode === "3d" ? "bg-[#2A2730] text-white" : "text-[#554E5E]"
+                      }`}
+                    >
+                      3D
+                    </button>
+                  </div>
+                </div>
+
+                <div className="h-[370px] sm:h-[435px] w-full rounded-2xl overflow-hidden relative border border-[#E5DDD0]">
                   <DioramaCanvas
                     world={heroWorld}
                     selectedSlotIndex={heroSlotIdx}
                     focusTarget={heroFocus}
+                    viewMode={heroViewMode}
+                    enableCharacterControl
                     compactPins
                     isPlayingCassette={heroPlayingCassette}
                     onSelectSlot={(idx) => {
@@ -145,7 +212,7 @@ export default function LandingPage() {
                       const chosen = heroWorld.memories[idx];
                       if (chosen) {
                         setHeroInteractionCard({
-                          badge: `Bingkai Polaroid #${idx + 1} — ${chosen.dateLabel}`,
+                          badge: `Bingkai #${idx + 1} — ${chosen.dateLabel}`,
                           title: chosen.title,
                           body: chosen.story,
                         });
@@ -163,7 +230,7 @@ export default function LandingPage() {
                     }}
                     onTraversePortal={() => {
                       cozyAudio.playFoley("portal");
-                      router.push("/world?id=eternal-chapel");
+                      router.push(`/world?id=${heroWorld.portal.targetWorldId}`);
                     }}
                     onToggleCassette={() => {
                       if (heroPlayingCassette) {
@@ -175,22 +242,28 @@ export default function LandingPage() {
                       setHeroInteractionCard({
                         badge: "Kaset Suara Kenangan",
                         title: "Memutar nada kotak musik & pesan suara...",
-                        body: "Setiap kaset atau foto dapat ditempeli rekaman suara asli dari mikrofon ponselmu agar cerita terasa jauh lebih dekat.",
+                        body: "Setiap kaset atau bingkai dapat ditempeli rekaman suara asli dari mikrofon ponselmu.",
                       });
                       cozyAudio.playVoiceNote(undefined, () => setHeroPlayingCassette(false));
                     }}
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => {
+                    onClearFocus={() => {
                       setHeroSlotIdx(null);
                       setHeroFocus({ kind: "overview" });
                     }}
-                    className="absolute top-2.5 right-2.5 bg-[#FFFDF9]/92 border border-[#D8CEBE] rounded-full px-2.5 py-1 text-[11px] font-semibold text-[#4A4453] cursor-pointer hover:bg-white"
-                  >
-                    Putar 1 Jari / Reset Sudut
-                  </button>
+                  />
+
+                  {heroFocus.kind !== "overview" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeroSlotIdx(null);
+                        setHeroFocus({ kind: "overview" });
+                      }}
+                      className="absolute top-2.5 right-2.5 z-20 bg-[#FFFDF9]/92 border border-[#D8CEBE] rounded-full px-2.5 py-1 text-[11px] font-semibold text-[#4A4453] cursor-pointer hover:bg-white"
+                    >
+                      Kembali ke Karakter
+                    </button>
+                  )}
                 </div>
 
                 {/* Live Reactive Note Sheet beneath Hero Diorama */}
@@ -207,7 +280,7 @@ export default function LandingPage() {
                     </p>
                   </div>
                   <Link
-                    href="/world?id=sweetheart-garden"
+                    href={`/world?id=${heroWorld.id}`}
                     className="mv-btn-secondary px-3 py-1.5 text-xs shrink-0 self-center"
                   >
                     Layar Penuh
@@ -225,23 +298,22 @@ export default function LandingPage() {
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <div>
                   <h2 className="font-display text-xl font-semibold text-[#2A2730]">
-                    Pulau Kenangan yang Kamu Bangun
+                    Dunia Kenangan yang Kamu Bangun
                   </h2>
                   <p className="text-xs text-[#686272]">
-                    Tersimpan di perangkat ini dan siap kamu buka atau bagikan kapan saja.
+                    Tersimpan di server & perangkat ini—siap kamu buka, edit ulang, atau bagikan kapan saja.
                   </p>
                 </div>
                 <Link href="/create" className="mv-btn-secondary px-3.5 py-1.5 text-xs">
                   <PlusFrameIcon size={14} />
-                  <span>Tambah Pulau Baru</span>
+                  <span>Tambah Dunia Baru</span>
                 </Link>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                 {userWorlds.map((w) => (
-                  <Link
+                  <div
                     key={w.id}
-                    href={`/world?id=${encodeURIComponent(w.id)}`}
-                    className="p-4 rounded-2xl border border-[#E5DDD0] bg-[#FBF9F3] hover:border-[#D85A7F] transition-colors flex flex-col justify-between gap-2"
+                    className="p-4 rounded-2xl border border-[#E5DDD0] bg-[#FBF9F3] hover:border-[#D85A7F] transition-colors flex flex-col justify-between gap-3"
                   >
                     <div>
                       <span className="text-[11px] font-semibold text-[#4E9A76]">
@@ -252,10 +324,43 @@ export default function LandingPage() {
                       </h3>
                       <p className="text-xs text-[#655E6E] line-clamp-2 mt-1">{w.subtitle}</p>
                     </div>
-                    <span className="text-xs font-semibold text-[#D85A7F] pt-1">
-                      Masuk ke Pulau ({w.memories.length} bingkai)
-                    </span>
-                  </Link>
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#ECE5D8]">
+                      <Link
+                        href={`/world?id=${encodeURIComponent(w.id)}`}
+                        className="text-xs font-semibold text-[#D85A7F] hover:underline tabular-nums"
+                      >
+                        Masuk ({w.memories.length} foto)
+                      </Link>
+                      <div className="flex items-center gap-1.5">
+                        <Link
+                          href={`/create?edit=${encodeURIComponent(w.id)}`}
+                          className="px-2.5 py-1 rounded-full border border-[#D8CEBE] bg-white text-[11px] font-semibold text-[#4A4453] hover:bg-[#F4EFE4]"
+                        >
+                          Edit
+                        </Link>
+                        {confirmDeleteId === w.id ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              deleteWorld(w.id);
+                              setConfirmDeleteId(null);
+                            }}
+                            className="px-2.5 py-1 rounded-full bg-[#B83B5E] text-white text-[11px] font-semibold cursor-pointer"
+                          >
+                            Yakin Hapus?
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(w.id)}
+                            className="px-2.5 py-1 rounded-full border border-[#E5DDD0] text-[11px] font-medium text-[#7A7384] hover:text-[#B83B5E] cursor-pointer"
+                          >
+                            Hapus
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 ))}
               </div>
             </div>
@@ -297,7 +402,7 @@ export default function LandingPage() {
         </section>
 
         {/* SECTION 4: INTERACTIVE LIFE-STAGE SWITCHER (Scrapbook Index Tabs) */}
-        <section id="jelajahi-pulau" className="mx-auto max-w-6xl px-4 sm:px-6 py-14">
+        <section id="jelajahi-pulau" className="scroll-mt-20 mx-auto max-w-6xl px-4 sm:px-6 py-14">
           <div className="max-w-2xl mb-7">
             <h2 className="font-display text-2xl sm:text-4xl font-bold text-[#2A2730]">
               Satu kehidupan, banyak pulau cerita yang saling terhubung
@@ -319,7 +424,7 @@ export default function LandingPage() {
                     cozyAudio.playFoley("click");
                     setShowcaseMapId(theme.id);
                   }}
-                  className={`px-4 py-2 rounded-full text-xs sm:text-sm font-semibold border transition-all cursor-pointer ${
+                  className={`px-4 py-2 rounded-full text-xs sm:text-sm font-semibold border transition-colors cursor-pointer ${
                     active
                       ? "bg-[#2A2730] text-[#FAF6F0] border-[#2A2730] shadow-[0_3px_0_0_#554E5E]"
                       : "bg-white text-[#554E5E] border-[#DFD6C7] hover:bg-[#F4EFE4]"
@@ -332,11 +437,32 @@ export default function LandingPage() {
           </div>
 
           <div className="mv-paper-sheet p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-            <div className="lg:col-span-7 h-[320px] sm:h-[380px] rounded-2xl overflow-hidden border border-[#E5DDD0]">
+            <div className="lg:col-span-7 h-[350px] sm:h-[410px] rounded-2xl overflow-hidden border border-[#E5DDD0] relative">
+              <div className="absolute top-2.5 right-2.5 z-20 inline-flex rounded-full bg-[#FFFDF9]/95 border border-[#D5CBBD] p-0.5 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setShowcaseViewMode("2.5d")}
+                  className={`px-2.5 py-0.5 rounded-full cursor-pointer ${
+                    showcaseViewMode === "2.5d" ? "bg-[#2A2730] text-white" : "text-[#554E5E]"
+                  }`}
+                >
+                  2.5D
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowcaseViewMode("3d")}
+                  className={`px-2.5 py-0.5 rounded-full cursor-pointer ${
+                    showcaseViewMode === "3d" ? "bg-[#2A2730] text-white" : "text-[#554E5E]"
+                  }`}
+                >
+                  3D
+                </button>
+              </div>
               <DioramaCanvas
                 world={showcaseWorld}
                 selectedSlotIndex={null}
                 focusTarget={{ kind: "overview" }}
+                viewMode={showcaseViewMode}
                 compactPins
                 onSelectSlot={() => {
                   router.push(`/world?id=${showcaseWorld.id}`);
@@ -402,7 +528,7 @@ export default function LandingPage() {
         </section>
 
         {/* SECTION 5: SEMUDAH 1-2-3 (Zero-Confusion Reassurance) */}
-        <section id="cara-pakai" className="bg-[#F4EFE4]/75 border-y border-[#E5DDD0] py-16">
+        <section id="cara-pakai" className="scroll-mt-20 bg-[#F4EFE4]/75 border-y border-[#E5DDD0] py-16">
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
             <div className="max-w-xl mb-10">
               <h2 className="font-display text-2xl sm:text-4xl font-bold text-[#2A2730]">
@@ -444,7 +570,7 @@ export default function LandingPage() {
         </section>
 
         {/* SECTION 6: STORYBOOK FEATURE SHOWCASE (Alternating Vignettes) */}
-        <section id="fitur-utama" className="mx-auto max-w-6xl px-4 sm:px-6 py-16 space-y-12">
+        <section id="fitur-utama" className="scroll-mt-20 mx-auto max-w-6xl px-4 sm:px-6 py-16 space-y-12">
           <div className="max-w-2xl">
             <h2 className="font-display text-2xl sm:text-4xl font-bold text-[#2A2730]">
               Tiga fitur inti yang membuat kenangan terasa hidup kembali
@@ -486,7 +612,7 @@ export default function LandingPage() {
               <p className="text-xs font-semibold text-[#8C6518]">
                 Contoh Hitung Mundur Kapsul Pernikahan Raka & Nisa
               </p>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-4 gap-2 tabular-nums">
                 {[
                   { v: demoCountdown.days, l: "Hari" },
                   { v: demoCountdown.hours, l: "Jam" },
@@ -563,7 +689,7 @@ export default function LandingPage() {
         </section>
 
         {/* SECTION 7: GIFTING & USE-CASE CATALOG */}
-        <section id="katalog-kado" className="mx-auto max-w-6xl px-4 sm:px-6 pb-16">
+        <section id="katalog-kado" className="scroll-mt-20 mx-auto max-w-6xl px-4 sm:px-6 pb-16">
           <div className="max-w-2xl mb-8">
             <h2 className="font-display text-2xl sm:text-4xl font-bold text-[#2A2730]">
               Hadiah hangat yang tidak akan pernah layu
@@ -630,7 +756,7 @@ export default function LandingPage() {
         </section>
 
         {/* SECTION 8: HONEST KEEPSAKE PRICING */}
-        <section id="paket-harga" className="bg-[#F4EFE4]/80 border-y border-[#E5DDD0] py-16">
+        <section id="paket-harga" className="scroll-mt-20 bg-[#F4EFE4]/80 border-y border-[#E5DDD0] py-16">
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
             <div className="max-w-2xl mb-10">
               <h2 className="font-display text-2xl sm:text-4xl font-bold text-[#2A2730]">

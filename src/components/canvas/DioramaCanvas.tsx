@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { ContactShadows, OrbitControls } from "@react-three/drei";
@@ -14,15 +14,24 @@ import {
 } from "@/components/ui/Icons";
 import { isCapsuleUnlocked } from "@/lib/capsule";
 import { MAP_THEMES } from "@/lib/maps";
-import { MemoryWorld } from "@/types/memory";
 import {
+  DEFAULT_AVATAR,
+  LightingMood,
+  MapThemeConfig,
+  MemoryWorld,
+  ViewDimensionMode,
+} from "@/types/memory";
+import { ChibiCharacter3D } from "./ChibiCharacter3D";
+import {
+  ArchitecturalStageBase,
+  CozyDecorProps3D,
   CozySpiritCollaborators3D,
   FloatingWishingLanterns3D,
   MemoryPortalArch3D,
   PolaroidStand3D,
   RetroCassettePlayer3D,
-  StratifiedIslandBase,
   TimeCapsuleChest3D,
+  WalkTargetRing3D,
 } from "./DioramaProps";
 import { MapEnvironmentSwitch } from "./MapEnvironments";
 
@@ -30,6 +39,14 @@ export type CameraFocusTarget =
   | { kind: "overview" }
   | { kind: "slot"; slotIndex: number }
   | { kind: "capsule" };
+
+export type NearbyAction =
+  | { kind: "slot"; slotIndex: number; label: string }
+  | { kind: "capsule"; label: string }
+  | { kind: "portal"; label: string }
+  | { kind: "cassette"; label: string }
+  | { kind: "candles"; label: string }
+  | null;
 
 interface PinAnchor {
   key: string;
@@ -42,11 +59,41 @@ function formatPinText(raw: string, maxChars: number): string {
   return `${clean.slice(0, maxChars - 1).trimEnd()}…`;
 }
 
-/**
- * Projects 3D anchor points directly onto pure React DOM overlay elements via refs at 60fps.
- * Avoids @react-three/drei <Html> root unmount bugs in React 19, keeps pin sizes crisp
- * regardless of camera zoom, and clips cleanly inside the canvas bounds.
- */
+function shortestAngleLerp(current: number, target: number, alpha: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
+
+function isInsideAnyObstacle(x: number, z: number, theme: MapThemeConfig, radius = 0.34): boolean {
+  for (const box of theme.obstacles) {
+    if (
+      x > box.minX - radius &&
+      x < box.maxX + radius &&
+      z > box.minZ - radius &&
+      z < box.maxZ + radius
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function resolveWalkStep(
+  currX: number,
+  currZ: number,
+  nextX: number,
+  nextZ: number,
+  theme: MapThemeConfig
+): [number, number] {
+  const clampedX = THREE.MathUtils.clamp(nextX, theme.walkBounds.minX, theme.walkBounds.maxX);
+  const clampedZ = THREE.MathUtils.clamp(nextZ, theme.walkBounds.minZ, theme.walkBounds.maxZ);
+
+  const finalX = isInsideAnyObstacle(clampedX, currZ, theme) ? currX : clampedX;
+  const finalZ = isInsideAnyObstacle(finalX, clampedZ, theme) ? currZ : clampedZ;
+  return [finalX, finalZ];
+}
+
 function ScreenSpacePinProjector({
   anchors,
   pinRefs,
@@ -58,9 +105,9 @@ function ScreenSpacePinProjector({
   const tempVec = useMemo(() => new THREE.Vector3(), []);
 
   useFrame(() => {
-    const padX = 24;
-    const padTop = 52;
-    const padBottom = 48;
+    const padX = 28;
+    const padTop = 76;
+    const padBottom = 60;
 
     for (const anchor of anchors) {
       const el = pinRefs.current[anchor.key];
@@ -69,11 +116,10 @@ function ScreenSpacePinProjector({
       tempVec.set(anchor.worldPos[0], anchor.worldPos[1], anchor.worldPos[2]);
       tempVec.project(camera);
 
-      // Hide pins behind camera or far outside canvas viewport
       if (
         tempVec.z > 1 ||
-        tempVec.x < -0.96 ||
-        tempVec.x > 0.96 ||
+        tempVec.x < -0.95 ||
+        tempVec.x > 0.95 ||
         tempVec.y < -0.92 ||
         tempVec.y > 0.92
       ) {
@@ -85,8 +131,12 @@ function ScreenSpacePinProjector({
       const rawX = (tempVec.x * 0.5 + 0.5) * size.width;
       const rawY = (-tempVec.y * 0.5 + 0.5) * size.height;
 
-      // Hide if overlapping reserved top/bottom HUD chrome in fullscreen viewer
-      if (rawX < padX || rawX > size.width - padX || rawY < padTop || rawY > size.height - padBottom) {
+      if (
+        rawX < padX ||
+        rawX > size.width - padX ||
+        rawY < padTop ||
+        rawY > size.height - padBottom
+      ) {
         el.style.opacity = "0";
         el.style.pointerEvents = "none";
         continue;
@@ -101,79 +151,456 @@ function ScreenSpacePinProjector({
   return null;
 }
 
-function SmoothCameraRig({
+/**
+ * Smooth 360-degree Virtual Analog Thumbstick for mobile & mouse character control
+ */
+function AnalogThumbstick({
+  joypadInputRef,
+  onStartMove,
+}: {
+  joypadInputRef: React.MutableRefObject<{ x: number; y: number }>;
+  onStartMove: () => void;
+}) {
+  const padRef = useRef<HTMLDivElement>(null);
+  const [knobOffset, setKnobOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const draggingRef = useRef(false);
+  const maxRadius = 32;
+
+  const updateVector = (clientX: number, clientY: number) => {
+    const el = padRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const dx = clientX - cx;
+    const dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    const clamped = Math.min(dist, maxRadius);
+    const angle = Math.atan2(dy, dx);
+    const kx = Math.cos(angle) * clamped;
+    const ky = Math.sin(angle) * clamped;
+
+    setKnobOffset({ x: kx, y: ky });
+    joypadInputRef.current = {
+      x: kx / maxRadius,
+      y: -ky / maxRadius, // Screen up (-Y) maps to forward (+Y)
+    };
+  };
+
+  const resetStick = () => {
+    draggingRef.current = false;
+    setKnobOffset({ x: 0, y: 0 });
+    joypadInputRef.current = { x: 0, y: 0 };
+  };
+
+  return (
+    <div
+      ref={padRef}
+      role="application"
+      aria-label="Analog penggerak karakter 360 derajat"
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        draggingRef.current = true;
+        onStartMove();
+        updateVector(e.clientX, e.clientY);
+      }}
+      onPointerMove={(e) => {
+        if (!draggingRef.current) return;
+        updateVector(e.clientX, e.clientY);
+      }}
+      onPointerUp={resetStick}
+      onPointerCancel={resetStick}
+      style={{ touchAction: "none" }}
+      className="absolute bottom-20 left-4 sm:left-6 z-20 w-24 h-24 rounded-full bg-[#FFFDF9]/88 border-2 border-[#DFD6C7] shadow-md flex items-center justify-center cursor-grab active:cursor-grabbing select-none"
+    >
+      <div className="w-16 h-16 rounded-full border border-dashed border-[#D8CEBE] flex items-center justify-center pointer-events-none">
+        <span className="text-[9px] font-bold text-[#847D8F] opacity-60">360°</span>
+      </div>
+      <div
+        style={{
+          transform: `translate3d(${knobOffset.x.toFixed(1)}px, ${knobOffset.y.toFixed(1)}px, 0)`,
+        }}
+        className="absolute w-10 h-10 rounded-full bg-[#D85A7F] border-2 border-[#9E3353] shadow-[0_2px_0_0_#9E3353] pointer-events-none transition-transform duration-75"
+      />
+    </div>
+  );
+}
+
+function CharacterAndCameraStage({
   world,
+  theme,
+  viewMode,
   focusTarget,
-  autoRotateIdle,
+  enableCharacterControl,
+  reducedMotion,
+  joypadInputRef,
+  walkTarget,
+  onClearWalkTarget,
+  onClearFocusTarget,
+  onNearbyChange,
 }: {
   world: MemoryWorld;
+  theme: MapThemeConfig;
+  viewMode: ViewDimensionMode;
   focusTarget: CameraFocusTarget;
-  autoRotateIdle: boolean;
+  enableCharacterControl: boolean;
+  reducedMotion: boolean;
+  joypadInputRef: React.MutableRefObject<{ x: number; y: number }>;
+  walkTarget: [number, number] | null;
+  onClearWalkTarget: () => void;
+  onClearFocusTarget: () => void;
+  onNearbyChange?: (action: NearbyAction) => void;
 }) {
-  const { camera } = useThree();
+  const { camera, size } = useThree();
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
-  const animatingRef = useRef(false);
-  const desiredPos = useRef(new THREE.Vector3(...MAP_THEMES[world.mapId].defaultCameraPos));
-  const desiredLook = useRef(new THREE.Vector3(...MAP_THEMES[world.mapId].defaultCameraTarget));
+  const playerGroupRef = useRef<THREE.Group>(null);
+
+  const playerPos = useRef<[number, number]>([...theme.spawnPos]);
+  const playerHeading = useRef<number>(Math.PI);
+  const [isMovingState, setIsMovingState] = useState(false);
+  const movingFlagRef = useRef(false);
+  const keysPressed = useRef<Set<string>>(new Set());
+  const lastNearbyKey = useRef<string>("none");
+
+  const focusAnimating = useRef(false);
+  const desiredCamPos = useRef(new THREE.Vector3());
+  const desiredCamLook = useRef(new THREE.Vector3());
 
   useEffect(() => {
-    const theme = MAP_THEMES[world.mapId];
+    playerPos.current = [...theme.spawnPos];
+    playerHeading.current = Math.PI;
+    if (playerGroupRef.current) {
+      playerGroupRef.current.position.set(theme.spawnPos[0], 0, theme.spawnPos[1]);
+      playerGroupRef.current.rotation.y = Math.PI;
+    }
+  }, [world.id, theme]);
+
+  useEffect(() => {
+    if (!enableCharacterControl || typeof window === "undefined") return;
+
+    const isTypingElement = (el: EventTarget | null) => {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isTypingElement(e.target)) return;
+      const code = e.code;
+      if (
+        code === "KeyW" ||
+        code === "KeyA" ||
+        code === "KeyS" ||
+        code === "KeyD" ||
+        code === "ArrowUp" ||
+        code === "ArrowDown" ||
+        code === "ArrowLeft" ||
+        code === "ArrowRight"
+      ) {
+        e.preventDefault();
+        keysPressed.current.add(code);
+        onClearWalkTarget();
+        if (focusTarget.kind !== "overview") {
+          onClearFocusTarget();
+        }
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysPressed.current.delete(e.code);
+    };
+
+    const onBlur = () => {
+      keysPressed.current.clear();
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [enableCharacterControl, focusTarget.kind, onClearWalkTarget, onClearFocusTarget]);
+
+  useEffect(() => {
+    const persp = camera as THREE.PerspectiveCamera;
+    const aspectScale = size.width < 640 ? 1.26 : 1.0;
+
     if (focusTarget.kind === "slot") {
       const slot = world.memories[focusTarget.slotIndex];
       if (slot) {
-        desiredPos.current.set(...slot.cameraPos);
-        desiredLook.current.set(...slot.cameraTarget);
-        animatingRef.current = true;
+        persp.fov = 38;
+        persp.updateProjectionMatrix();
+        desiredCamPos.current.set(...slot.cameraPos);
+        desiredCamLook.current.set(...slot.cameraTarget);
+        focusAnimating.current = true;
         return;
       }
     }
+
     if (focusTarget.kind === "capsule") {
-      desiredPos.current.set(...theme.capsuleCameraPos);
-      desiredLook.current.set(...theme.capsulePos);
-      animatingRef.current = true;
+      persp.fov = 38;
+      persp.updateProjectionMatrix();
+      desiredCamPos.current.set(...theme.capsuleCameraPos);
+      desiredCamLook.current.set(theme.capsulePos[0], 0.55, theme.capsulePos[2]);
+      focusAnimating.current = true;
       return;
     }
-    desiredPos.current.set(...theme.defaultCameraPos);
-    desiredLook.current.set(...theme.defaultCameraTarget);
-    animatingRef.current = true;
-  }, [world.id, world.mapId, world.memories, focusTarget]);
 
-  useFrame((_, delta) => {
+    if (viewMode === "2.5d") {
+      // Telephoto 16-deg isometric lens creates crisp orthographic-feel parallel room walls!
+      persp.fov = 16.5;
+      persp.updateProjectionMatrix();
+      const [px, pz] = playerPos.current;
+      desiredCamLook.current.set(px * 0.42, 0.95, pz * 0.42);
+      desiredCamPos.current.set(
+        px * 0.42 + 25.4 * aspectScale,
+        22.8 * aspectScale,
+        pz * 0.42 + 26.4 * aspectScale
+      );
+      focusAnimating.current = true;
+    } else {
+      persp.fov = 45;
+      persp.updateProjectionMatrix();
+      const [px, pz] = playerPos.current;
+      desiredCamLook.current.set(px, 1.0, pz);
+      desiredCamPos.current.set(px + 5.2 * aspectScale, 5.2 * aspectScale, pz + 6.8 * aspectScale);
+      focusAnimating.current = true;
+    }
+  }, [viewMode, focusTarget, world.id, world.memories, theme, camera, size.width]);
+
+  const camForward = useMemo(() => new THREE.Vector3(), []);
+  const camRight = useMemo(() => new THREE.Vector3(), []);
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
     const controls = controlsRef.current;
-    if (!controls) return;
 
-    if (animatingRef.current) {
-      const step = 1 - Math.exp(-4.2 * Math.min(delta, 0.05));
-      camera.position.lerp(desiredPos.current, step);
-      controls.target.lerp(desiredLook.current, step);
+    let inputX = joypadInputRef.current.x;
+    let inputY = joypadInputRef.current.y;
 
-      if (
-        camera.position.distanceTo(desiredPos.current) < 0.04 &&
-        controls.target.distanceTo(desiredLook.current) < 0.04
-      ) {
-        animatingRef.current = false;
+    if (keysPressed.current.has("KeyA") || keysPressed.current.has("ArrowLeft")) inputX -= 1;
+    if (keysPressed.current.has("KeyD") || keysPressed.current.has("ArrowRight")) inputX += 1;
+    if (keysPressed.current.has("KeyW") || keysPressed.current.has("ArrowUp")) inputY += 1;
+    if (keysPressed.current.has("KeyS") || keysPressed.current.has("ArrowDown")) inputY -= 1;
+
+    let moveWorldX = 0;
+    let moveWorldZ = 0;
+    const baseSpeed = 4.2;
+    let analogMagnitude = 1;
+
+    if (enableCharacterControl && (Math.abs(inputX) > 0.04 || Math.abs(inputY) > 0.04)) {
+      analogMagnitude = Math.min(1, Math.hypot(inputX, inputY));
+      if (viewMode === "2.5d") {
+        const inv = Math.SQRT1_2;
+        moveWorldX = inputX * inv - inputY * inv;
+        moveWorldZ = -inputX * inv - inputY * inv;
+      } else {
+        camera.getWorldDirection(camForward);
+        camForward.y = 0;
+        if (camForward.lengthSq() < 0.0001) camForward.set(0, 0, -1);
+        camForward.normalize();
+        camRight.set(-camForward.z, 0, camForward.x);
+
+        moveWorldX = camRight.x * inputX + camForward.x * inputY;
+        moveWorldZ = camRight.z * inputX + camForward.z * inputY;
+      }
+
+      const len = Math.hypot(moveWorldX, moveWorldZ);
+      if (len > 0.001) {
+        moveWorldX /= len;
+        moveWorldZ /= len;
+      }
+    } else if (enableCharacterControl && walkTarget) {
+      const dx = walkTarget[0] - playerPos.current[0];
+      const dz = walkTarget[1] - playerPos.current[1];
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.16) {
+        onClearWalkTarget();
+      } else {
+        moveWorldX = dx / dist;
+        moveWorldZ = dz / dist;
       }
     }
+
+    const isMovingNow = Math.hypot(moveWorldX, moveWorldZ) > 0.04;
+    if (isMovingNow !== movingFlagRef.current) {
+      movingFlagRef.current = isMovingNow;
+      setIsMovingState(isMovingNow);
+    }
+
+    let deltaMovedX = 0;
+    let deltaMovedZ = 0;
+
+    if (isMovingNow) {
+      const [currX, currZ] = playerPos.current;
+      const stepSpeed = baseSpeed * (0.45 + 0.55 * analogMagnitude);
+      const candX = currX + moveWorldX * stepSpeed * dt;
+      const candZ = currZ + moveWorldZ * stepSpeed * dt;
+      const [resolvedX, resolvedZ] = resolveWalkStep(currX, currZ, candX, candZ, theme);
+
+      deltaMovedX = resolvedX - currX;
+      deltaMovedZ = resolvedZ - currZ;
+      playerPos.current = [resolvedX, resolvedZ];
+
+      if (walkTarget && Math.hypot(deltaMovedX, deltaMovedZ) < 0.001) {
+        onClearWalkTarget();
+      }
+
+      const targetAngle = Math.atan2(moveWorldX, moveWorldZ);
+      playerHeading.current = shortestAngleLerp(playerHeading.current, targetAngle, 0.22);
+    }
+
+    if (playerGroupRef.current) {
+      playerGroupRef.current.position.set(playerPos.current[0], 0, playerPos.current[1]);
+      playerGroupRef.current.rotation.y = playerHeading.current;
+    }
+
+    if (onNearbyChange && enableCharacterControl) {
+      const [px, pz] = playerPos.current;
+      let found: NearbyAction = null;
+      let bestDist = 2.15;
+
+      for (const slot of world.memories) {
+        if (slot.mountStyle === "album") continue;
+        const d = Math.hypot(px - slot.position[0], pz - slot.position[2]);
+        if (d < bestDist) {
+          bestDist = d;
+          found = { kind: "slot", slotIndex: slot.slotIndex, label: `Baca "${slot.title}"` };
+        }
+      }
+
+      if (world.timeCapsule.enabled) {
+        const dCap = Math.hypot(px - theme.capsulePos[0], pz - theme.capsulePos[2]);
+        if (dCap < bestDist) {
+          bestDist = dCap;
+          found = { kind: "capsule", label: "Periksa Peti Time Capsule" };
+        }
+      }
+
+      if (world.portal.enabled) {
+        const dPort = Math.hypot(px - theme.portalPos[0], pz - theme.portalPos[2]);
+        if (dPort < bestDist) {
+          bestDist = dPort;
+          found = { kind: "portal", label: world.portal.portalLabel };
+        }
+      }
+
+      const dCas = Math.hypot(px - theme.cassettePos[0], pz - theme.cassettePos[2]);
+      if (dCas < bestDist) {
+        bestDist = dCas;
+        found = { kind: "cassette", label: "Putar Kaset Suara" };
+      }
+
+      if (world.mapId === "birthday-bakery") {
+        const dCake = Math.hypot(px - 0, pz - 0.1);
+        if (dCake < 2.25 && dCake < bestDist) {
+          found = {
+            kind: "candles",
+            label: world.candlesLit ? "Tiup Lilin Kue Ulang Tahun" : "Nyalakan Lilin Kue",
+          };
+        }
+      }
+
+      const nextKey = found ? `${found.kind}-${found.label}` : "none";
+      if (nextKey !== lastNearbyKey.current) {
+        lastNearbyKey.current = nextKey;
+        onNearbyChange(found);
+      }
+    }
+
+    if (!controls) return;
+    const smoothStep = 1 - Math.exp(-5.0 * dt);
+
+    if (focusTarget.kind !== "overview") {
+      if (focusAnimating.current) {
+        camera.position.lerp(desiredCamPos.current, smoothStep);
+        controls.target.lerp(desiredCamLook.current, smoothStep);
+        if (camera.position.distanceTo(desiredCamPos.current) < 0.05) {
+          focusAnimating.current = false;
+        }
+      }
+    } else if (viewMode === "2.5d") {
+      const aspectScale = size.width < 640 ? 1.26 : 1.0;
+      const [px, pz] = playerPos.current;
+      const targetX = px * 0.42;
+      const targetZ = pz * 0.42;
+
+      desiredCamLook.current.set(targetX, 0.95, targetZ);
+      desiredCamPos.current.set(
+        targetX + 25.4 * aspectScale,
+        22.8 * aspectScale,
+        targetZ + 26.4 * aspectScale
+      );
+
+      controls.target.lerp(desiredCamLook.current, smoothStep);
+      if (focusAnimating.current || isMovingNow) {
+        camera.position.lerp(desiredCamPos.current, smoothStep);
+        if (camera.position.distanceTo(desiredCamPos.current) < 0.08) {
+          focusAnimating.current = false;
+        }
+      }
+    } else {
+      if (focusAnimating.current) {
+        camera.position.lerp(desiredCamPos.current, smoothStep);
+        controls.target.lerp(desiredCamLook.current, smoothStep);
+        if (camera.position.distanceTo(desiredCamPos.current) < 0.08) {
+          focusAnimating.current = false;
+        }
+      } else if (isMovingNow) {
+        camera.position.x += deltaMovedX;
+        camera.position.z += deltaMovedZ;
+        controls.target.x = THREE.MathUtils.lerp(controls.target.x, playerPos.current[0], 0.2);
+        controls.target.y = THREE.MathUtils.lerp(controls.target.y, 1.0, 0.2);
+        controls.target.z = THREE.MathUtils.lerp(controls.target.z, playerPos.current[1], 0.2);
+      }
+    }
+
     controls.update();
   });
 
+  const avatarConfig = world.avatar ?? {
+    ...DEFAULT_AVATAR,
+    coatColor: theme.palette.accent,
+  };
+
   return (
-    <OrbitControls
-      ref={controlsRef}
-      makeDefault
-      enablePan={false}
-      enableDamping
-      dampingFactor={0.07}
-      minDistance={2.6}
-      maxDistance={11.2}
-      minPolarAngle={Math.PI / 6.2}
-      maxPolarAngle={Math.PI / 2.22}
-      autoRotate={autoRotateIdle && focusTarget.kind === "overview"}
-      autoRotateSpeed={0.48}
-      onStart={() => {
-        animatingRef.current = false;
-      }}
-    />
+    <>
+      <group ref={playerGroupRef} position={[theme.spawnPos[0], 0, theme.spawnPos[1]]}>
+        <ChibiCharacter3D
+          appearance={{
+            coatColor: avatarConfig.coatColor,
+            skinTone: avatarConfig.skinTone,
+            hairStyle: avatarConfig.hairStyle,
+            hairColor: avatarConfig.hairColor,
+            hatColor: avatarConfig.coatColor,
+            accessory: avatarConfig.accessory,
+          }}
+          isMoving={isMovingState}
+          isPlayer={enableCharacterControl}
+          reducedMotion={reducedMotion}
+        />
+      </group>
+
+      <OrbitControls
+        ref={controlsRef}
+        makeDefault
+        autoRotate={false}
+        enablePan={false}
+        enableRotate={viewMode === "3d"}
+        enableDamping
+        dampingFactor={0.08}
+        minDistance={viewMode === "2.5d" ? 22 : 3.2}
+        maxDistance={viewMode === "2.5d" ? 54 : 18.5}
+        minPolarAngle={Math.PI / 6.5}
+        maxPolarAngle={Math.PI / 2.18}
+        onStart={() => {
+          focusAnimating.current = false;
+        }}
+      />
+    </>
   );
 }
 
@@ -190,11 +617,54 @@ function detectWebGLSupport(): boolean {
   }
 }
 
+function resolveMoodLighting(mood: LightingMood, theme: MapThemeConfig) {
+  if (mood === "night") {
+    return {
+      bgTop: "#22253A",
+      bgBottom: "#383B56",
+      hemiSky: "#8BA2D6",
+      hemiGround: "#4D3D38",
+      hemiIntensity: 0.72,
+      sunColor: "#9EB7F0",
+      sunIntensity: 0.65,
+      sunPos: [-8, 13, 6] as [number, number, number],
+      warmRoomGlow: true,
+    };
+  }
+  if (mood === "sunset") {
+    return {
+      bgTop: "#F8CCB8",
+      bgBottom: "#FCEFE4",
+      hemiSky: "#FFE5CE",
+      hemiGround: "#9E7864",
+      hemiIntensity: 1.25,
+      sunColor: "#FFB37B",
+      sunIntensity: 1.85,
+      sunPos: [12, 9.5, 9] as [number, number, number],
+      warmRoomGlow: false,
+    };
+  }
+  return {
+    bgTop: theme.palette.bgTop,
+    bgBottom: theme.palette.bgBottom,
+    hemiSky: theme.palette.hemiSky,
+    hemiGround: theme.palette.hemiGround,
+    hemiIntensity: 1.4,
+    sunColor: theme.palette.sunColor,
+    sunIntensity: 1.75,
+    sunPos: [9.5, 14.5, 8.5] as [number, number, number],
+    warmRoomGlow: false,
+  };
+}
+
 export interface DioramaCanvasProps {
   world: MemoryWorld;
   selectedSlotIndex: number | null;
   focusTarget: CameraFocusTarget;
-  autoRotateIdle?: boolean;
+  viewMode?: ViewDimensionMode;
+  lightingMoodOverride?: LightingMood;
+  enableCharacterControl?: boolean;
+  showOnScreenJoypad?: boolean;
   compactPins?: boolean;
   hidePins?: boolean;
   isPlayingCassette?: boolean;
@@ -204,13 +674,18 @@ export interface DioramaCanvasProps {
   onTraversePortal: () => void;
   onToggleCassette: () => void;
   onToggleCandles?: () => void;
+  onClearFocus?: () => void;
+  onNearbyChange?: (action: NearbyAction) => void;
 }
 
 export function DioramaCanvas({
   world,
   selectedSlotIndex,
   focusTarget,
-  autoRotateIdle = true,
+  viewMode = "2.5d",
+  lightingMoodOverride,
+  enableCharacterControl = false,
+  showOnScreenJoypad = false,
   compactPins = false,
   hidePins = false,
   isPlayingCassette = false,
@@ -220,65 +695,87 @@ export function DioramaCanvas({
   onTraversePortal,
   onToggleCassette,
   onToggleCandles,
+  onClearFocus,
+  onNearbyChange,
 }: DioramaCanvasProps) {
   const [webglAvailable, setWebglAvailable] = useState(true);
   const [sceneReady, setSceneReady] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [walkTarget, setWalkTarget] = useState<[number, number] | null>(null);
+
   const pinRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const pointerDownPos = useRef<{ x: number; y: number } | null>(null);
+  const joypadInputRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
   const theme = MAP_THEMES[world.mapId] ?? MAP_THEMES["sweetheart-garden"];
+  const activeMood: LightingMood = lightingMoodOverride ?? world.lightingMood ?? "morning";
+  const moodLight = resolveMoodLighting(activeMood, theme);
   const unlocked = isCapsuleUnlocked(world.timeCapsule);
-  const worldYOffset = -0.35;
 
   useEffect(() => {
     setWebglAvailable(detectWebGLSupport());
+    if (typeof window !== "undefined" && window.matchMedia) {
+      const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+      setReducedMotion(mq.matches);
+    }
   }, []);
 
+  useEffect(() => {
+    setWalkTarget(null);
+  }, [world.id]);
+
+  const handleClearWalkTarget = useCallback(() => {
+    setWalkTarget(null);
+  }, []);
+
+  const handleClearFocus = useCallback(() => {
+    onClearFocus?.();
+  }, [onClearFocus]);
+
+  // Physical frames mounted in 3D space (first 4 architectural hotspots); slots 5+ live in album tour
+  const physicalSlots = useMemo(
+    () => world.memories.filter((m) => m.mountStyle !== "album").slice(0, 4),
+    [world.memories]
+  );
+
   const anchors = useMemo<PinAnchor[]>(() => {
-    const list: PinAnchor[] = world.memories.map((slot) => ({
+    const list: PinAnchor[] = physicalSlots.map((slot) => ({
       key: `slot-${slot.slotIndex}`,
-      worldPos: [slot.position[0], slot.position[1] + worldYOffset + 0.68, slot.position[2]],
+      worldPos: [
+        slot.position[0],
+        slot.mountStyle === "wall" ? slot.position[1] + 0.78 : 1.85,
+        slot.position[2],
+      ],
     }));
 
     if (world.timeCapsule.enabled) {
       list.push({
         key: "capsule",
-        worldPos: [
-          theme.capsulePos[0],
-          theme.capsulePos[1] + worldYOffset + 0.72,
-          theme.capsulePos[2],
-        ],
+        worldPos: [theme.capsulePos[0], theme.capsulePos[1] + 0.92, theme.capsulePos[2]],
       });
     }
 
     if (world.portal.enabled && !compactPins) {
       list.push({
         key: "portal",
-        worldPos: [
-          theme.portalPos[0],
-          theme.portalPos[1] + worldYOffset + 1.82,
-          theme.portalPos[2],
-        ],
+        worldPos: [theme.portalPos[0], theme.portalPos[1] + 2.65, theme.portalPos[2]],
       });
     }
 
     list.push({
       key: "cassette",
-      worldPos: [
-        theme.cassettePos[0],
-        theme.cassettePos[1] + worldYOffset + 0.42,
-        theme.cassettePos[2],
-      ],
+      worldPos: [theme.cassettePos[0], theme.cassettePos[1] + 0.52, theme.cassettePos[2]],
     });
 
     return list;
-  }, [world.memories, world.timeCapsule.enabled, world.portal.enabled, theme, compactPins]);
+  }, [physicalSlots, world.timeCapsule.enabled, world.portal.enabled, theme, compactPins]);
 
   if (!webglAvailable) {
     return (
       <div
         className="w-full h-full flex flex-col items-center justify-center p-6 text-center rounded-3xl border border-[#E5DDD0]"
         style={{
-          background: `linear-gradient(180deg, ${theme.palette.bgTop} 0%, ${theme.palette.bgBottom} 100%)`,
+          background: `linear-gradient(180deg, ${moodLight.bgTop} 0%, ${moodLight.bgBottom} 100%)`,
         }}
       >
         <p className="font-display text-xl font-semibold text-[#2A2730] mb-2">{world.title}</p>
@@ -296,11 +793,6 @@ export function DioramaCanvas({
               {slot.title}
             </button>
           ))}
-          {world.timeCapsule.enabled && (
-            <button type="button" onClick={onSelectCapsule} className="mv-btn-primary px-3.5 py-2 text-xs">
-              Time Capsule
-            </button>
-          )}
         </div>
       </div>
     );
@@ -308,15 +800,15 @@ export function DioramaCanvas({
 
   return (
     <div
-      className="relative w-full h-full select-none overflow-hidden"
+      className="relative w-full h-full select-none overflow-hidden transition-colors duration-500"
       style={{
-        background: `linear-gradient(180deg, ${theme.palette.bgTop} 0%, ${theme.palette.bgBottom} 100%)`,
+        background: `linear-gradient(180deg, ${moodLight.bgTop} 0%, ${moodLight.bgBottom} 100%)`,
       }}
     >
       {!sceneReady && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0">
-          <span className="rounded-full bg-[#FFFDF9]/85 border border-[#E5DDD0] px-3.5 py-1.5 text-xs font-medium text-[#655E6E]">
-            Menata cahaya pulau...
+          <span className="rounded-full bg-[#FFFDF9]/88 border border-[#E5DDD0] px-3.5 py-1.5 text-xs font-medium text-[#655E6E]">
+            Menyiapkan ruangan & karakter…
           </span>
         </div>
       )}
@@ -324,7 +816,7 @@ export function DioramaCanvas({
       <Canvas
         shadows="percentage"
         dpr={[1, 1.75]}
-        camera={{ position: theme.defaultCameraPos, fov: 42, near: 0.1, far: 60 }}
+        camera={{ position: [25.4, 22.8, 26.4], fov: 16.5, near: 0.5, far: 140 }}
         gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true }}
         onCreated={({ gl }) => {
           if (canvasRef) {
@@ -333,28 +825,58 @@ export function DioramaCanvas({
           setSceneReady(true);
         }}
       >
-        <hemisphereLight args={[theme.palette.hemiSky, theme.palette.hemiGround, 1.35]} />
+        <hemisphereLight
+          args={[moodLight.hemiSky, moodLight.hemiGround, moodLight.hemiIntensity]}
+        />
         <directionalLight
-          position={[5.5, 8.5, 5.2]}
-          intensity={1.75}
-          color={theme.palette.sunColor}
+          position={moodLight.sunPos}
+          intensity={moodLight.sunIntensity}
+          color={moodLight.sunColor}
           castShadow
           shadow-mapSize-width={1024}
           shadow-mapSize-height={1024}
           shadow-camera-near={1}
-          shadow-camera-far={24}
-          shadow-camera-left={-5}
-          shadow-camera-right={5}
-          shadow-camera-top={5}
-          shadow-camera-bottom={-5}
-          shadow-bias={-0.0006}
+          shadow-camera-far={44}
+          shadow-camera-left={-9.5}
+          shadow-camera-right={9.5}
+          shadow-camera-top={9.5}
+          shadow-camera-bottom={-9.5}
+          shadow-bias={-0.0005}
         />
 
-        {/* Keyed by world.id so portal transitions always mount fresh textures and geometry */}
-        <group key={world.id} position={[0, worldYOffset, 0]}>
-          <StratifiedIslandBase
+        {/* Cozy warm interior lamps when Night Mode is active */}
+        {moodLight.warmRoomGlow && (
+          <>
+            <pointLight position={[-2.2, 2.8, -2.5]} color="#FFD285" intensity={5.2} distance={11} />
+            <pointLight position={[2.2, 2.6, 1.2]} color="#FFC978" intensity={4.4} distance={10} />
+          </>
+        )}
+
+        <group key={world.id}>
+          <ArchitecturalStageBase
+            environmentKind={theme.environmentKind}
+            floorColor={theme.palette.floorPrimary}
             grassColor={theme.palette.grassTop}
             earthColor={theme.palette.earthRim}
+            wallColor={theme.palette.wallPrimary}
+            trimColor={theme.palette.wallTrim}
+            onFloorPointerDown={(ev) => {
+              pointerDownPos.current = { x: ev.clientX, y: ev.clientY };
+            }}
+            onFloorPointerUp={(pt, ev) => {
+              if (!enableCharacterControl || !pointerDownPos.current) return;
+              const dragDist = Math.hypot(
+                ev.clientX - pointerDownPos.current.x,
+                ev.clientY - pointerDownPos.current.y
+              );
+              if (dragDist <= 6) {
+                onClearFocus?.();
+                setWalkTarget([
+                  THREE.MathUtils.clamp(pt.x, theme.walkBounds.minX, theme.walkBounds.maxX),
+                  THREE.MathUtils.clamp(pt.z, theme.walkBounds.minZ, theme.walkBounds.maxZ),
+                ]);
+              }
+            }}
           />
 
           <MapEnvironmentSwitch
@@ -363,13 +885,27 @@ export function DioramaCanvas({
             onToggleCandles={onToggleCandles}
           />
 
-          {world.memories.map((slot) => (
+          <CozyDecorProps3D propsList={world.decorProps} />
+
+          {physicalSlots.map((slot) => (
             <PolaroidStand3D
               key={slot.id}
               slot={slot}
               isSelected={selectedSlotIndex === slot.slotIndex}
               accentColor={theme.palette.accent}
-              onSelect={onSelectSlot}
+              onSelect={(idx) => {
+                if (enableCharacterControl) {
+                  setWalkTarget([
+                    THREE.MathUtils.clamp(slot.position[0], theme.walkBounds.minX, theme.walkBounds.maxX),
+                    THREE.MathUtils.clamp(
+                      slot.position[2] + (slot.mountStyle === "wall" ? 1.1 : 0.9),
+                      theme.walkBounds.minZ,
+                      theme.walkBounds.maxZ
+                    ),
+                  ]);
+                }
+                onSelectSlot(idx);
+              }}
             />
           ))}
 
@@ -384,6 +920,7 @@ export function DioramaCanvas({
             portal={world.portal}
             position={theme.portalPos}
             accentColor={theme.palette.accent}
+            isIndoor={theme.environmentKind === "indoor-room"}
             onTraverse={onTraversePortal}
           />
 
@@ -400,29 +937,41 @@ export function DioramaCanvas({
             collaborators={world.collaborators}
           />
 
+          <WalkTargetRing3D target={walkTarget} />
+
+          {/* Floor-level contact shadows (y = 0.018) baked over 2 frames so furniture sits grounded without draining mobile GPU */}
           <ContactShadows
-            position={[0, -0.58, 0]}
-            opacity={0.28}
-            scale={9.5}
-            blur={2.4}
-            far={2.5}
-            color="#5C4435"
+            position={[0, 0.018, 0]}
+            frames={2}
+            opacity={0.32}
+            scale={16}
+            blur={2.1}
+            far={2.8}
+            color="#4A3525"
           />
         </group>
 
-        <ScreenSpacePinProjector anchors={anchors} pinRefs={pinRefs} />
-
-        <SmoothCameraRig
+        <CharacterAndCameraStage
           world={world}
+          theme={theme}
+          viewMode={viewMode}
           focusTarget={focusTarget}
-          autoRotateIdle={autoRotateIdle}
+          enableCharacterControl={enableCharacterControl}
+          reducedMotion={reducedMotion}
+          joypadInputRef={joypadInputRef}
+          walkTarget={walkTarget}
+          onClearWalkTarget={handleClearWalkTarget}
+          onClearFocusTarget={handleClearFocus}
+          onNearbyChange={onNearbyChange}
         />
+
+        <ScreenSpacePinProjector anchors={anchors} pinRefs={pinRefs} />
       </Canvas>
 
-      {/* Crisp Projected Overlay Pins (Pure React DOM — zero createRoot/removeChild race conditions) */}
+      {/* Projected Screen-Space Pins */}
       {!hidePins && (
         <div className="absolute inset-0 pointer-events-none z-10 overflow-hidden">
-          {world.memories.map((slot) => {
+          {physicalSlots.map((slot) => {
             const selected = selectedSlotIndex === slot.slotIndex;
             const key = `slot-${slot.slotIndex}`;
             return (
@@ -435,7 +984,7 @@ export function DioramaCanvas({
                 onClick={() => onSelectSlot(slot.slotIndex)}
                 aria-label={`Buka kenangan ${slot.title}`}
                 style={{ opacity: 0, top: 0, left: 0 }}
-                className={`absolute flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold border shadow-xs transition-colors cursor-pointer whitespace-nowrap ${
+                className={`absolute flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold border shadow-xs transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F] ${
                   selected
                     ? "bg-[#D85A7F] text-white border-[#9E3353]"
                     : "bg-[#FFFDF9]/95 text-[#2A2730] border-[#D8CEBE] hover:bg-white"
@@ -465,7 +1014,7 @@ export function DioramaCanvas({
               onClick={onSelectCapsule}
               aria-label="Buka Time Capsule"
               style={{ opacity: 0, top: 0, left: 0 }}
-              className={`absolute flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold border shadow-xs cursor-pointer whitespace-nowrap ${
+              className={`absolute flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold border shadow-xs cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F] ${
                 unlocked
                   ? "bg-[#4E9A76] text-white border-[#2E664B]"
                   : "bg-[#FDF5DF] text-[#5C4418] border-[#E2C275]"
@@ -486,7 +1035,7 @@ export function DioramaCanvas({
               onClick={onTraversePortal}
               aria-label={world.portal.portalLabel}
               style={{ opacity: 0, top: 0, left: 0 }}
-              className="absolute flex items-center gap-1 rounded-full bg-[#2A2730]/95 text-[#FAF6F0] px-2.5 py-1 text-[11px] font-semibold border border-[#544E5E] shadow-xs cursor-pointer whitespace-nowrap hover:bg-[#3D3846]"
+              className="absolute flex items-center gap-1 rounded-full bg-[#2A2730]/95 text-[#FAF6F0] px-2.5 py-1 text-[11px] font-semibold border border-[#544E5E] shadow-xs cursor-pointer whitespace-nowrap hover:bg-[#3D3846] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
             >
               <PortalArchIcon size={13} />
               <span>{formatPinText(world.portal.portalLabel, 20)}</span>
@@ -502,16 +1051,26 @@ export function DioramaCanvas({
             onClick={onToggleCassette}
             aria-label="Putar kaset suara"
             style={{ opacity: 0, top: 0, left: 0 }}
-            className={`absolute flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold border shadow-xs cursor-pointer whitespace-nowrap ${
+            className={`absolute flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold border shadow-xs cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F] ${
               isPlayingCassette
                 ? "bg-[#4E9A76] text-white border-[#2E664B]"
                 : "bg-white/95 text-[#2A2730] border-[#D8CEBE]"
             }`}
           >
             <CassetteIcon size={12} />
-            <span>{compactPins ? "Suara" : isPlayingCassette ? "Memutar..." : "Kaset"}</span>
+            <span>{compactPins ? "Suara" : isPlayingCassette ? "Memutar…" : "Kaset"}</span>
           </button>
         </div>
+      )}
+
+      {enableCharacterControl && showOnScreenJoypad && !hidePins && (
+        <AnalogThumbstick
+          joypadInputRef={joypadInputRef}
+          onStartMove={() => {
+            onClearFocus?.();
+            setWalkTarget(null);
+          }}
+        />
       )}
     </div>
   );
