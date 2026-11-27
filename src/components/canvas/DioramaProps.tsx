@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
-import { RoundedBox } from "@react-three/drei";
+import { RoundedBox, useCursor } from "@react-three/drei";
 import {
   CollaboratorSpirit,
   DecorPropId,
@@ -935,9 +935,129 @@ export function WalkTargetRing3D({ target }: { target: [number, number] | null }
 }
 
 /**
- * Curated user-selectable 3D Sticker/Decor Props (Sleeping Ginger Cat, Acoustic Guitar, Star Telescope, Tea Picnic, Flower Vase)
+ * Handcrafted Wooden Lectern & Open Leather Scrapbook Album for Extra Memories (#5..#16)
  */
-export function CozyDecorProps3D({ propsList }: { propsList?: DecorPropId[] }) {
+export function ScrapbookAlbumStand3D({
+  position,
+  extraCount,
+  isSelected,
+  accentColor,
+  onSelect,
+}: {
+  position: [number, number, number];
+  extraCount: number;
+  isSelected: boolean;
+  accentColor: string;
+  onSelect: () => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  useCursor(hovered);
+  const ribbonRef = useRef<THREE.Mesh>(null);
+
+  useFrame((state) => {
+    if (ribbonRef.current) {
+      ribbonRef.current.rotation.z = Math.sin(state.clock.elapsedTime * 2.0) * 0.05;
+    }
+  });
+
+  if (extraCount <= 0) return null;
+
+  return (
+    <group
+      position={position}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
+      }}
+      onPointerOver={(e) => {
+        e.stopPropagation();
+        setHovered(true);
+      }}
+      onPointerOut={() => setHovered(false)}
+    >
+      {/* Turned Oak Pedestal Base */}
+      <mesh position={[0, 0.04, 0]} receiveShadow castShadow>
+        <cylinderGeometry args={[0.34, 0.4, 0.08, 24]} />
+        <meshStandardMaterial color="#7C5338" roughness={0.78} />
+      </mesh>
+      <mesh position={[0, 0.46, 0]} castShadow>
+        <cylinderGeometry args={[0.08, 0.11, 0.78, 16]} />
+        <meshStandardMaterial color="#8E6042" roughness={0.75} />
+      </mesh>
+      {/* Brass Collar Ring */}
+      <mesh position={[0, 0.82, 0]}>
+        <torusGeometry args={[0.095, 0.02, 10, 20]} />
+        <meshStandardMaterial color="#E5B95C" roughness={0.35} metalness={0.45} />
+      </mesh>
+
+      {/* Tilted Reading Desk Top */}
+      <group position={[0, 0.9, 0]} rotation={[0.42, 0, 0]}>
+        <RoundedBox args={[0.88, 0.05, 0.62]} radius={0.02} castShadow receiveShadow>
+          <meshStandardMaterial
+            color={isSelected || hovered ? accentColor : "#6E472F"}
+            roughness={0.68}
+          />
+        </RoundedBox>
+        {/* Bottom Ledge Lip */}
+        <RoundedBox args={[0.88, 0.06, 0.04]} radius={0.012} position={[0, 0.04, 0.29]} castShadow>
+          <meshStandardMaterial color="#593823" roughness={0.75} />
+        </RoundedBox>
+
+        {/* Open Leather-Bound Album Cover */}
+        <RoundedBox args={[0.76, 0.03, 0.5]} radius={0.012} position={[0, 0.038, -0.01]} castShadow>
+          <meshStandardMaterial color="#A84B66" roughness={0.72} />
+        </RoundedBox>
+
+        {/* Left & Right Cream Archival Pages */}
+        <RoundedBox
+          args={[0.34, 0.042, 0.45]}
+          radius={0.012}
+          position={[-0.18, 0.062, -0.01]}
+          rotation={[0, 0, -0.05]}
+          castShadow
+        >
+          <meshStandardMaterial color="#FFFDF8" roughness={0.86} />
+        </RoundedBox>
+        <RoundedBox
+          args={[0.34, 0.042, 0.45]}
+          radius={0.012}
+          position={[0.18, 0.062, -0.01]}
+          rotation={[0, 0, 0.05]}
+          castShadow
+        >
+          <meshStandardMaterial color="#FAF4E8" roughness={0.86} />
+        </RoundedBox>
+
+        {/* Mini Polaroid Print & Washi Tape on Pages */}
+        <mesh position={[-0.18, 0.086, -0.03]} rotation={[-Math.PI / 2, 0, 0.06]}>
+          <planeGeometry args={[0.21, 0.24]} />
+          <meshStandardMaterial color="#F2C8D4" roughness={0.65} />
+        </mesh>
+        <mesh position={[0.18, 0.086, 0.03]} rotation={[-Math.PI / 2, 0, -0.08]}>
+          <planeGeometry args={[0.21, 0.24]} />
+          <meshStandardMaterial color="#BFDDF0" roughness={0.65} />
+        </mesh>
+
+        {/* Gold Bookmark Ribbon */}
+        <mesh ref={ribbonRef} position={[0, 0.075, 0.26]}>
+          <boxGeometry args={[0.045, 0.012, 0.18]} />
+          <meshStandardMaterial color="#E5B95C" roughness={0.45} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+/**
+ * Curated user-selectable 3D Sticker/Decor Props anchored cleanly per map layout
+ */
+export function CozyDecorProps3D({
+  propsList,
+  anchors,
+}: {
+  propsList?: DecorPropId[];
+  anchors: Record<DecorPropId, [number, number, number]>;
+}) {
   const catBreathRef = useRef<THREE.Mesh>(null);
 
   useFrame((state) => {
@@ -953,7 +1073,7 @@ export function CozyDecorProps3D({ propsList }: { propsList?: DecorPropId[] }) {
     <group>
       {/* 1. Sleeping Ginger Cat on Plush Cushion */}
       {propsList.includes("sleeping-cat") && (
-        <group position={[-1.45, 0.02, 0.95]}>
+        <group position={anchors["sleeping-cat"]}>
           <mesh position={[0, 0.05, 0]} scale={[1.2, 0.35, 1.1]} receiveShadow castShadow>
             <sphereGeometry args={[0.38, 18, 14]} />
             <meshStandardMaterial color="#F6D5DC" roughness={0.85} />
@@ -985,7 +1105,7 @@ export function CozyDecorProps3D({ propsList }: { propsList?: DecorPropId[] }) {
 
       {/* 2. Acoustic Wooden Guitar on Stand */}
       {propsList.includes("acoustic-guitar") && (
-        <group position={[2.05, 0, -3.55]} rotation={[-0.22, -0.45, 0]}>
+        <group position={anchors["acoustic-guitar"]} rotation={[-0.22, -0.45, 0]}>
           <mesh position={[0, 0.38, 0]} scale={[1, 1.15, 0.36]} castShadow>
             <sphereGeometry args={[0.28, 18, 14]} />
             <meshStandardMaterial color="#C67D43" roughness={0.62} />
@@ -1006,7 +1126,7 @@ export function CozyDecorProps3D({ propsList }: { propsList?: DecorPropId[] }) {
 
       {/* 3. Brass Starlight Telescope */}
       {propsList.includes("star-telescope") && (
-        <group position={[-3.35, 0, 0.45]} rotation={[0, -0.8, 0]}>
+        <group position={anchors["star-telescope"]} rotation={[0, -0.8, 0]}>
           {[-0.35, 0.35].map((ang, idx) => (
             <mesh key={idx} position={[Math.sin(ang) * 0.2, 0.52, Math.cos(ang) * 0.2]} rotation={[0.22, ang, 0]} castShadow>
               <cylinderGeometry args={[0.022, 0.03, 1.08, 8]} />
@@ -1026,7 +1146,7 @@ export function CozyDecorProps3D({ propsList }: { propsList?: DecorPropId[] }) {
 
       {/* 4. Cozy Tea & Picnic Tray */}
       {propsList.includes("tea-picnic") && (
-        <group position={[1.45, 0.02, 1.95]}>
+        <group position={anchors["tea-picnic"]}>
           <RoundedBox args={[0.92, 0.04, 0.72]} radius={0.08} position={[0, 0.02, 0]} receiveShadow>
             <meshStandardMaterial color="#F4C7D0" roughness={0.88} />
           </RoundedBox>
@@ -1047,7 +1167,7 @@ export function CozyDecorProps3D({ propsList }: { propsList?: DecorPropId[] }) {
 
       {/* 5. Ceramic Flower Bouquet Vase */}
       {propsList.includes("flower-vase") && (
-        <group position={[2.95, 0, 2.25]}>
+        <group position={anchors["flower-vase"]}>
           <mesh position={[0, 0.22, 0]} castShadow>
             <cylinderGeometry args={[0.12, 0.16, 0.44, 16]} />
             <meshStandardMaterial color="#8FB8CE" roughness={0.55} />

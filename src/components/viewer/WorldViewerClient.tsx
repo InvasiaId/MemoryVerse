@@ -65,8 +65,7 @@ export function WorldViewerClient({
   const addLantern = useMemoryStore((s) => s.addLantern);
   const addSharedMemory = useMemoryStore((s) => s.addSharedMemory);
   const toggleCandlesStore = useMemoryStore((s) => s.toggleCandles);
-  const updateLightingMood = useMemoryStore((s) => s.updateLightingMood);
-  const updateAvatar = useMemoryStore((s) => s.updateAvatar);
+  const updateAppearance = useMemoryStore((s) => s.updateAppearance);
   const userWorlds = useMemoryStore((s) => s.userWorlds);
 
   const [pinInput, setPinInput] = useState("");
@@ -87,6 +86,9 @@ export function WorldViewerClient({
   const [lanternModalOpen, setLanternModalOpen] = useState(false);
   const [sharedModalOpen, setSharedModalOpen] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [avatarPreviewSignal, setAvatarPreviewSignal] = useState(0);
+  const [fetchingRemote, setFetchingRemote] = useState(Boolean(worldId));
   const [portalTransitioning, setPortalTransitioning] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [recordingVideo, setRecordingVideo] = useState(false);
@@ -97,11 +99,20 @@ export function WorldViewerClient({
     hydrate();
   }, [hydrate]);
 
-  // Fetch authoritative server world (supports cross-device full-res photos & server-redacted capsules!)
+  // Fetch authoritative server world without flashing a wrong default world while loading
   useEffect(() => {
-    if (worldId) {
-      fetchServerWorld(worldId);
+    if (!worldId) {
+      setFetchingRemote(false);
+      return;
     }
+    let active = true;
+    setFetchingRemote(true);
+    fetchServerWorld(worldId).finally(() => {
+      if (active) setFetchingRemote(false);
+    });
+    return () => {
+      active = false;
+    };
   }, [worldId, fetchServerWorld]);
 
   const decodedFromToken = useMemo(() => {
@@ -120,6 +131,10 @@ export function WorldViewerClient({
     if (worldId) {
       const found = getWorldById(worldId);
       if (found) return found;
+      if (decodedFromToken && (decodedFromToken.id === worldId || decodedFromToken.slug === worldId)) {
+        return decodedFromToken;
+      }
+      return undefined;
     }
     if (decodedFromToken) {
       return getWorldById(decodedFromToken.id) ?? decodedFromToken;
@@ -133,11 +148,26 @@ export function WorldViewerClient({
     setFocusTarget({ kind: "overview" });
     setNearbyAction(null);
     setAutoTourActive(false);
+    setToolsMenuOpen(false);
     setGiftOpened(!world.giftWrapEnabled);
     setPinUnlocked(world.privacyMode !== "pin_locked");
     setPinInput("");
     setPinError("");
   }, [world?.id]);
+
+  // Start gentle music-box ambience on first user interaction when speaker is unmuted
+  useEffect(() => {
+    if (!world || !giftOpened || !pinUnlocked || muted) return;
+    const unlockAudio = () => {
+      cozyAudio.startAmbience(world.melodyId);
+    };
+    window.addEventListener("pointerdown", unlockAudio, { once: true, passive: true });
+    window.addEventListener("keydown", unlockAudio, { once: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlockAudio);
+      window.removeEventListener("keydown", unlockAudio);
+    };
+  }, [world?.id, world?.melodyId, giftOpened, pinUnlocked, muted]);
 
   useEffect(() => {
     return () => {
@@ -234,6 +264,18 @@ export function WorldViewerClient({
   const anyModalOpen =
     capsuleModalOpen || lanternModalOpen || sharedModalOpen || avatarModalOpen;
 
+  const handleStepSlot = useCallback(
+    (delta: number) => {
+      if (!world || world.memories.length === 0) return;
+      setAutoTourActive(false);
+      const total = world.memories.length;
+      const base = selectedSlotIndex === null ? (delta > 0 ? -1 : 0) : selectedSlotIndex;
+      const next = (base + delta + total) % total;
+      handleSelectSlot(next);
+    },
+    [world, selectedSlotIndex, handleSelectSlot]
+  );
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (
@@ -245,11 +287,39 @@ export function WorldViewerClient({
       if (e.code === "KeyE" && nearbyAction && !anyModalOpen) {
         e.preventDefault();
         executeNearbyAction();
+        return;
+      }
+      if (selectedSlotIndex !== null && !anyModalOpen) {
+        if (e.code === "ArrowRight") {
+          e.preventDefault();
+          handleStepSlot(1);
+        } else if (e.code === "ArrowLeft") {
+          e.preventDefault();
+          handleStepSlot(-1);
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [nearbyAction, anyModalOpen, executeNearbyAction]);
+  }, [nearbyAction, anyModalOpen, executeNearbyAction, selectedSlotIndex, handleStepSlot]);
+
+  if (!world && (fetchingRemote || !hydrated)) {
+    return (
+      <main className="min-h-screen flex items-center justify-center p-6 bg-[#FBF9F3]">
+        <div className="mv-paper-sheet max-w-sm w-full p-7 text-center space-y-3">
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-[#FBEEF1] border border-[#F0C4D1] flex items-center justify-center">
+            <IslandLogoIcon size={24} />
+          </div>
+          <h1 className="font-display text-xl font-semibold text-[#2A2730]">
+            Membuka Ruangan Kenangan…
+          </h1>
+          <p className="text-xs text-[#655E6E]">
+            Menyiapkan foto, musik kotak, dan tata ruang 3D untukmu.
+          </p>
+        </div>
+      </main>
+    );
+  }
 
   if (!world) {
     return (
@@ -277,15 +347,6 @@ export function WorldViewerClient({
   const theme = MAP_THEMES[world.mapId];
   const currentMood: LightingMood = world.lightingMood ?? "morning";
 
-  const handleStepSlot = (delta: number) => {
-    setAutoTourActive(false);
-    const total = world.memories.length;
-    if (total === 0) return;
-    const base = selectedSlotIndex === null ? (delta > 0 ? -1 : 0) : selectedSlotIndex;
-    const next = (base + delta + total) % total;
-    handleSelectSlot(next);
-  };
-
   const handleToggleAutoTour = () => {
     if (autoTourActive) {
       setAutoTourActive(false);
@@ -300,7 +361,8 @@ export function WorldViewerClient({
 
   const handleShareLink = async () => {
     const { token, strippedBinaryMedia } = serializeWorldForUrl(world);
-    const baseUrl = `${window.location.origin}${window.location.pathname}?id=${encodeURIComponent(
+    const prefix = window.location.pathname.startsWith("/MemoryVerse") ? "/MemoryVerse" : "";
+    const baseUrl = `${window.location.origin}${prefix}/world?id=${encodeURIComponent(
       world.id
     )}&s=${token}`;
 
@@ -570,9 +632,9 @@ export function WorldViewerClient({
 
   return (
     <div className="relative w-screen h-dvh overflow-hidden flex flex-col bg-[#FBF9F3]">
-      {/* Top Floating Tactile Bar */}
-      <header className="absolute top-3 inset-x-3 sm:inset-x-6 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-        <div className="pointer-events-auto flex items-center gap-2.5 bg-[#FFFDF9]/95 border border-[#E2D9C8] shadow-sm rounded-2xl px-3.5 py-2 max-w-full">
+      {/* Top Single-Row Floating Tactile Bar (Never wraps over 3D scene on mobile/tablet) */}
+      <header className="absolute top-3 inset-x-3 sm:inset-x-6 z-20 flex items-center justify-between gap-2 pointer-events-none">
+        <div className="pointer-events-auto flex items-center gap-2 bg-[#FFFDF9]/95 border border-[#E2D9C8] shadow-sm rounded-2xl px-2.5 sm:px-3.5 py-1.5 sm:py-2 min-w-0 flex-1 sm:flex-initial sm:max-w-xs md:max-w-md">
           <Link
             href="/"
             aria-label="Kembali ke beranda MemoryVerse"
@@ -581,16 +643,16 @@ export function WorldViewerClient({
             <IslandLogoIcon size={20} />
           </Link>
           <div className="min-w-0 pr-1">
-            <h1 className="font-display text-sm sm:text-base font-semibold text-[#2A2730] truncate">
+            <h1 className="font-display text-xs sm:text-base font-semibold text-[#2A2730] truncate">
               {world.title}
             </h1>
-            <p className="text-[11px] text-[#686272] truncate">
-              {theme.name} — WASD / Analog / Ketuk Lantai
+            <p className="hidden sm:block text-[11px] text-[#686272] truncate">
+              {theme.name} — WASD / Ketuk Lantai
             </p>
           </div>
         </div>
 
-        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <div className="pointer-events-auto relative flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* 2.5D vs 3D Segmented Switcher */}
           <div
             role="group"
@@ -605,13 +667,13 @@ export function WorldViewerClient({
                 setFocusTarget({ kind: "overview" });
                 setViewMode("2.5d");
               }}
-              className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+              className={`px-2 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer ${
                 viewMode === "2.5d"
                   ? "bg-[#2A2730] text-[#FAF6F0]"
                   : "text-[#554E5E] hover:text-[#2A2730]"
               }`}
             >
-              Mode 2.5D
+              <span className="hidden sm:inline">Mode </span>2.5D
             </button>
             <button
               type="button"
@@ -621,112 +683,227 @@ export function WorldViewerClient({
                 setFocusTarget({ kind: "overview" });
                 setViewMode("3d");
               }}
-              className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+              className={`px-2 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer ${
                 viewMode === "3d"
                   ? "bg-[#2A2730] text-[#FAF6F0]"
                   : "text-[#554E5E] hover:text-[#2A2730]"
               }`}
             >
-              Mode 3D
+              <span className="hidden sm:inline">Mode </span>3D
             </button>
           </div>
 
-          {/* Avatar & Lighting Mood Customizer Button */}
-          <button
-            type="button"
-            aria-label="Atur suasana waktu dan gaya karakter"
-            onClick={() => {
-              cozyAudio.playFoley("click");
-              setAvatarModalOpen(true);
-            }}
-            className="mv-btn-secondary px-3 py-1.5 text-xs"
-          >
-            <span>
-              {currentMood === "night"
-                ? "Malam"
-                : currentMood === "sunset"
-                ? "Senja"
-                : "Pagi"}{" "}
-              & Karakter
-            </span>
-          </button>
-
-          {world.mapId === "birthday-bakery" && (
+          {/* Desktop Quick Shortcuts (lg+) */}
+          <div className="hidden lg:flex items-center gap-1.5">
             <button
               type="button"
-              aria-label={world.candlesLit ? "Tiup lilin kue" : "Nyalakan lilin kue"}
-              onClick={() => {
-                cozyAudio.playFoley("candle");
-                toggleCandlesStore(world.id, !world.candlesLit);
-                showToast(
-                  world.candlesLit
-                    ? "Selamat ulang tahun! Lilin berhasil ditiup, semoga semua harapanmu terkabul!"
-                    : "Lilin kue ulang tahun dinyalakan kembali."
-                );
-              }}
-              className="mv-btn-secondary px-3 py-1.5 text-xs"
-            >
-              <CandleIcon size={15} className="text-[#E06D53]" />
-              <span className="hidden md:inline">
-                {world.candlesLit ? "Tiup Lilin" : "Nyalakan Lilin"}
-              </span>
-            </button>
-          )}
-
-          {world.timeCapsule.enabled && (
-            <button
-              type="button"
-              aria-label="Buka Time Capsule"
+              aria-label="Atur suasana waktu dan gaya karakter"
               onClick={() => {
                 cozyAudio.playFoley("click");
-                setFocusTarget({ kind: "capsule" });
-                setCapsuleModalOpen(true);
+                setAvatarModalOpen(true);
               }}
               className="mv-btn-secondary px-3 py-1.5 text-xs"
             >
-              <TimeCapsuleIcon size={15} className="text-[#B88428]" />
-              <span className="hidden xl:inline">Time Capsule</span>
+              <span>
+                {currentMood === "night"
+                  ? "Malam"
+                  : currentMood === "sunset"
+                  ? "Senja"
+                  : "Pagi"}{" "}
+                & Karakter
+              </span>
             </button>
-          )}
 
-          <button
-            type="button"
-            aria-label="Buka Lentera Harapan"
-            onClick={() => {
-              cozyAudio.playFoley("click");
-              setLanternModalOpen(true);
-            }}
-            className="mv-btn-secondary px-3 py-1.5 text-xs tabular-nums"
-          >
-            <LanternIcon size={15} className="text-[#D85A7F]" />
-            <span>Lentera ({world.lanterns.length})</span>
-          </button>
+            {world.mapId === "birthday-bakery" && (
+              <button
+                type="button"
+                aria-label={world.candlesLit ? "Tiup lilin kue" : "Nyalakan lilin kue"}
+                onClick={() => {
+                  cozyAudio.playFoley("candle");
+                  toggleCandlesStore(world.id, !world.candlesLit);
+                  showToast(
+                    world.candlesLit
+                      ? "Selamat ulang tahun! Lilin berhasil ditiup, semoga semua harapanmu terkabul!"
+                      : "Lilin kue ulang tahun dinyalakan kembali."
+                  );
+                }}
+                className="mv-btn-secondary px-3 py-1.5 text-xs"
+              >
+                <CandleIcon size={15} className="text-[#E06D53]" />
+                <span className="hidden xl:inline">
+                  {world.candlesLit ? "Tiup Lilin" : "Nyalakan Lilin"}
+                </span>
+              </button>
+            )}
 
-          {world.sharedWorldEnabled && (
             <button
               type="button"
-              aria-label="Isi kenangan bersama"
-              onClick={() => setSharedModalOpen(true)}
-              className="mv-btn-secondary px-3 py-1.5 text-xs"
+              aria-label="Buka Lentera Harapan"
+              onClick={() => {
+                cozyAudio.playFoley("click");
+                setLanternModalOpen(true);
+              }}
+              className="mv-btn-secondary px-3 py-1.5 text-xs tabular-nums"
             >
-              <SharedUsersIcon size={15} className="text-[#4E9A76]" />
-              <span className="hidden 2xl:inline">Isi Bersama</span>
+              <LanternIcon size={15} className="text-[#D85A7F]" />
+              <span>Lentera ({world.lanterns.length})</span>
             </button>
-          )}
+          </div>
 
+          {/* Unified Room Tools Popover (keeps header clutter-free on mobile & gives access to Video, Capsule, Shared, & Edit!) */}
           <button
             type="button"
-            aria-label="Rekam Video Story 9 banding 16 beserta musik"
-            onClick={handleRecordStoryReel}
-            disabled={recordingVideo}
-            className="mv-btn-secondary px-3 py-1.5 text-xs"
-            title="Rekam Video Story vertikal 9:16 beserta musik"
+            aria-expanded={toolsMenuOpen}
+            aria-label="Menu fitur ruangan"
+            onClick={() => {
+              cozyAudio.playFoley("click");
+              setToolsMenuOpen((v) => !v);
+            }}
+            className="mv-btn-secondary px-2.5 sm:px-3 py-1.5 text-xs"
           >
-            <VideoReelIcon size={15} />
-            <span className="hidden xl:inline">
-              {recordingVideo ? "Merekam…" : "Video 9:16"}
-            </span>
+            <span>Fitur</span>
           </button>
+
+          {toolsMenuOpen && (
+            <>
+              <div
+                onClick={() => setToolsMenuOpen(false)}
+                className="fixed inset-0 z-20"
+                aria-hidden="true"
+              />
+              <div
+                role="menu"
+                aria-label="Menu fitur ruangan"
+                className="absolute right-0 top-12 z-30 w-64 mv-paper-sheet p-2.5 space-y-1 shadow-lg"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setAvatarModalOpen(true);
+                  }}
+                  className="w-full flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold text-[#2A2730] hover:bg-[#F4EFE4] cursor-pointer text-left"
+                >
+                  <span>Suasana Waktu & Karakter</span>
+                  <span className="text-[11px] text-[#7A6B5D]">
+                    {currentMood === "night" ? "Malam" : currentMood === "sunset" ? "Senja" : "Pagi"}
+                  </span>
+                </button>
+
+                {world.mapId === "birthday-bakery" && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      cozyAudio.playFoley("candle");
+                      toggleCandlesStore(world.id, !world.candlesLit);
+                      showToast(
+                        world.candlesLit
+                          ? "Selamat ulang tahun! Lilin berhasil ditiup!"
+                          : "Lilin kue ulang tahun dinyalakan kembali."
+                      );
+                    }}
+                    className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#2A2730] hover:bg-[#F4EFE4] cursor-pointer text-left"
+                  >
+                    <CandleIcon size={15} className="text-[#E06D53]" />
+                    <span>{world.candlesLit ? "Tiup Lilin Kue" : "Nyalakan Lilin Kue"}</span>
+                  </button>
+                )}
+
+                {world.timeCapsule.enabled && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      cozyAudio.playFoley("click");
+                      setFocusTarget({ kind: "capsule" });
+                      setCapsuleModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#2A2730] hover:bg-[#F4EFE4] cursor-pointer text-left"
+                  >
+                    <TimeCapsuleIcon size={15} className="text-[#B88428]" />
+                    <span>Buka Time Capsule</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setLanternModalOpen(true);
+                  }}
+                  className="w-full flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold text-[#2A2730] hover:bg-[#F4EFE4] cursor-pointer text-left"
+                >
+                  <span className="flex items-center gap-2">
+                    <LanternIcon size={15} className="text-[#D85A7F]" />
+                    <span>Lentera Harapan</span>
+                  </span>
+                  <span className="text-[11px] text-[#7A6B5D] tabular-nums">
+                    {world.lanterns.length} pesan
+                  </span>
+                </button>
+
+                {world.sharedWorldEnabled && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setSharedModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#2A2730] hover:bg-[#F4EFE4] cursor-pointer text-left"
+                  >
+                    <SharedUsersIcon size={15} className="text-[#4E9A76]" />
+                    <span>Isi Kenangan Bersama</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    handleRecordStoryReel();
+                  }}
+                  disabled={recordingVideo}
+                  className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#2A2730] hover:bg-[#F4EFE4] cursor-pointer text-left"
+                >
+                  <VideoReelIcon size={15} />
+                  <span>{recordingVideo ? "Merekam Video…" : "Rekam Video Story 9:16"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const nextMuted = !muted;
+                    setMuted(nextMuted);
+                    cozyAudio.setMuted(nextMuted);
+                    if (!nextMuted) cozyAudio.startAmbience(world.melodyId);
+                  }}
+                  className="sm:hidden w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#2A2730] hover:bg-[#F4EFE4] cursor-pointer text-left"
+                >
+                  {muted ? <VolumeOffIcon size={15} /> : <VolumeOnIcon size={15} />}
+                  <span>{muted ? "Nyalakan Musik Latar" : "Matikan Musik Latar"}</span>
+                </button>
+
+                <div className="pt-1 mt-1 border-t border-[#ECE5D8]">
+                  <Link
+                    href={`/create?edit=${encodeURIComponent(world.id)}`}
+                    onClick={() => setToolsMenuOpen(false)}
+                    className="w-full flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold text-[#554E5E] hover:bg-[#F4EFE4] hover:text-[#2A2730]"
+                  >
+                    <span>Edit Dunia & Foto Ini</span>
+                    <ChevronRightIcon size={14} />
+                  </Link>
+                </div>
+              </div>
+            </>
+          )}
 
           <button
             type="button"
@@ -734,9 +911,10 @@ export function WorldViewerClient({
               const nextMuted = !muted;
               setMuted(nextMuted);
               cozyAudio.setMuted(nextMuted);
+              if (!nextMuted) cozyAudio.startAmbience(world.melodyId);
             }}
             aria-label={muted ? "Nyalakan musik latar" : "Matikan musik latar"}
-            className="mv-btn-secondary p-2"
+            className="hidden sm:inline-flex mv-btn-secondary p-2"
           >
             {muted ? <VolumeOffIcon size={16} /> : <VolumeOnIcon size={16} />}
           </button>
@@ -744,10 +922,11 @@ export function WorldViewerClient({
           <button
             type="button"
             onClick={handleShareLink}
-            className="mv-btn-primary px-3.5 py-1.5 text-xs"
+            aria-label="Bagikan tautan dunia"
+            className="mv-btn-primary px-2.5 sm:px-3.5 py-1.5 text-xs"
           >
             <ShareLinkIcon size={15} />
-            <span>Bagikan</span>
+            <span className="hidden xs:inline sm:inline">Bagikan</span>
           </button>
         </div>
       </header>
@@ -761,8 +940,9 @@ export function WorldViewerClient({
           focusTarget={focusTarget}
           viewMode={viewMode}
           lightingMoodOverride={currentMood}
-          enableCharacterControl={!anyModalOpen}
+          enableCharacterControl={!anyModalOpen && !toolsMenuOpen}
           showOnScreenJoypad={!activeSlot}
+          avatarPreviewSignal={avatarPreviewSignal}
           hidePins={anyModalOpen}
           isPlayingCassette={isPlayingVoice}
           canvasRef={canvasRef}
@@ -791,16 +971,18 @@ export function WorldViewerClient({
         />
       </main>
 
-      {/* Contextual Proximity Prompt */}
+      {/* Contextual Proximity Prompt (Top-docked on narrow mobile so left thumbstick stays 100% clear) */}
       {nearbyAction && !activeSlot && !anyModalOpen && (
-        <div className="fixed bottom-18 left-1/2 -translate-x-1/2 z-20 pointer-events-auto">
+        <div className="fixed top-16 sm:top-auto sm:bottom-18 left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[90vw]">
           <button
             type="button"
             onClick={executeNearbyAction}
-            className="mv-btn-meadow px-4 py-2 text-xs shadow-md"
+            className="mv-btn-meadow px-3.5 sm:px-4 py-1.5 sm:py-2 text-xs shadow-md truncate"
           >
-            <span className="bg-white/20 rounded px-1.5 py-0.5 text-[10px] font-bold">E</span>
-            <span>{nearbyAction.label}</span>
+            <span className="hidden sm:inline-block bg-white/20 rounded px-1.5 py-0.5 text-[10px] font-bold">
+              E
+            </span>
+            <span className="truncate">{nearbyAction.label}</span>
           </button>
         </div>
       )}
@@ -954,8 +1136,8 @@ export function WorldViewerClient({
           lightingMood={currentMood}
           onSave={(nextAvatar, nextMood) => {
             cozyAudio.playFoley("chime");
-            updateAvatar(world.id, nextAvatar);
-            updateLightingMood(world.id, nextMood);
+            updateAppearance(world.id, nextAvatar, nextMood);
+            setAvatarPreviewSignal((n) => n + 1);
             showToast("Gaya karakter & suasana pencahayaan diperbarui!");
           }}
           onClose={() => setAvatarModalOpen(false)}

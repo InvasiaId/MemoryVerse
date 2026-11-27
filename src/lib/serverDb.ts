@@ -6,27 +6,60 @@ import { MemoryWorld } from "@/types/memory";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 const DB_FILE = path.join(DATA_DIR, "worlds-db.json");
+const DB_TMP_FILE = path.join(DATA_DIR, "worlds-db.tmp.json");
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+const globalForDb = globalThis as unknown as {
+  __mvDbCache?: Record<string, MemoryWorld>;
+  __mvLoadPromise?: Promise<Record<string, MemoryWorld>>;
+  __mvWriteQueue?: Promise<void>;
+};
 
 function hasSupabaseConfig(): boolean {
   return Boolean(SUPABASE_URL && SUPABASE_SERVICE_KEY);
 }
 
 async function readLocalJsonDb(): Promise<Record<string, MemoryWorld>> {
-  try {
-    const raw = await fs.readFile(DB_FILE, "utf-8");
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
+  if (globalForDb.__mvDbCache) {
+    return globalForDb.__mvDbCache;
   }
+  if (!globalForDb.__mvLoadPromise) {
+    globalForDb.__mvLoadPromise = (async () => {
+      try {
+        const raw = await fs.readFile(DB_FILE, "utf-8");
+        const parsed = JSON.parse(raw);
+        const valid =
+          parsed && typeof parsed === "object" ? (parsed as Record<string, MemoryWorld>) : {};
+        globalForDb.__mvDbCache = valid;
+        return valid;
+      } catch {
+        const empty: Record<string, MemoryWorld> = {};
+        globalForDb.__mvDbCache = empty;
+        return empty;
+      }
+    })();
+  }
+  return globalForDb.__mvLoadPromise;
 }
 
 async function writeLocalJsonDb(records: Record<string, MemoryWorld>): Promise<void> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  await fs.writeFile(DB_FILE, JSON.stringify(records, null, 2), "utf-8");
+  // Keep the single shared cache object reference intact across all concurrent requests
+  globalForDb.__mvDbCache = records;
+  const nextWrite = (globalForDb.__mvWriteQueue ?? Promise.resolve()).then(async () => {
+    const serialized = JSON.stringify(globalForDb.__mvDbCache ?? {}, null, 2);
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    try {
+      await fs.writeFile(DB_TMP_FILE, serialized, "utf-8");
+      await fs.rename(DB_TMP_FILE, DB_FILE);
+    } catch {
+      await fs.writeFile(DB_FILE, serialized, "utf-8");
+    }
+  });
+
+  globalForDb.__mvWriteQueue = nextWrite.catch(() => {});
+  await nextWrite;
 }
 
 export async function dbGetWorld(id: string): Promise<MemoryWorld | null> {

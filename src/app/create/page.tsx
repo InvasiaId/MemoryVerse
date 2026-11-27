@@ -96,6 +96,10 @@ function createInitialSlots(mapId: LifeMapId, creatorName: string): MemorySlot[]
   }));
 }
 
+const COAT_SWATCHES = ["#D85A7F", "#4E9A76", "#5B8FB9", "#E06D53", "#8B6BB7", "#C68B59"];
+const HAIR_SWATCHES = ["#4A3228", "#221E24", "#8A563C", "#C98B56", "#7A4964"];
+const SKIN_SWATCHES = ["#FCE0CE", "#F5CCA8", "#DFA87D", "#B87D56"];
+
 function CreateWizardInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -103,6 +107,8 @@ function CreateWizardInner() {
   const hydrated = useMemoryStore((s) => s.hydrated);
   const getAllWorlds = useMemoryStore((s) => s.getAllWorlds);
   const getWorldById = useMemoryStore((s) => s.getWorldById);
+  const fetchServerWorld = useMemoryStore((s) => s.fetchServerWorld);
+  const verifyServerPin = useMemoryStore((s) => s.verifyServerPin);
   const saveWorld = useMemoryStore((s) => s.saveWorld);
   const userWorlds = useMemoryStore((s) => s.userWorlds);
 
@@ -119,6 +125,11 @@ function CreateWizardInner() {
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [editingWorldId, setEditingWorldId] = useState<string | null>(null);
+  const [editRequiresPin, setEditRequiresPin] = useState(false);
+  const [editPinInput, setEditPinInput] = useState("");
+  const [editPinError, setEditPinError] = useState("");
+  const [verifyingEditPin, setVerifyingEditPin] = useState(false);
+  const [avatarPreviewSignal, setAvatarPreviewSignal] = useState(0);
   const [isDirty, setIsDirty] = useState(false);
 
   const [mapId, setMapId] = useState<LifeMapId>(validInitialMap);
@@ -165,13 +176,24 @@ function CreateWizardInner() {
   const [privacyMode, setPrivacyMode] = useState<PrivacyMode>("unlisted");
   const [pinCode, setPinCode] = useState("");
 
+  // Preserve existing guest lanterns & collaborators when editing a world
+  const existingWorldRef = useRef<MemoryWorld | null>(null);
+
+  useEffect(() => {
+    if (editIdParam) {
+      fetchServerWorld(editIdParam);
+    }
+  }, [editIdParam, fetchServerWorld]);
+
   // Load existing world if `?edit=<id>` is passed
   const loadedEditRef = useRef(false);
   useEffect(() => {
+    void userWorlds;
     if (!hydrated || !editIdParam || loadedEditRef.current) return;
     const existing = getWorldById(editIdParam);
     if (!existing) return;
     loadedEditRef.current = true;
+    existingWorldRef.current = existing;
     setEditingWorldId(existing.id);
     setMapId(existing.mapId);
     setTitle(existing.title);
@@ -201,7 +223,10 @@ function CreateWizardInner() {
     setSharedWorldEnabled(existing.sharedWorldEnabled);
     setPrivacyMode(existing.privacyMode);
     setPinCode(existing.pinCode ?? "");
-  }, [hydrated, editIdParam, getWorldById]);
+    if (existing.privacyMode === "pin_locked" && !existing.pinCode) {
+      setEditRequiresPin(true);
+    }
+  }, [hydrated, editIdParam, getWorldById, userWorlds]);
 
   // Warn before closing tab with unsaved edits
   useEffect(() => {
@@ -232,16 +257,21 @@ function CreateWizardInner() {
     setSlots((prev) =>
       prev.map((existing, idx) => {
         const tpl = nextTheme.hotspotTemplates[idx];
-        const fallbackTpl = nextTheme.hotspotTemplates[idx % nextTheme.hotspotTemplates.length];
         return {
           ...existing,
           slotIndex: idx,
           hotspotLabel: tpl ? tpl.hotspotLabel : `Halaman Album #${idx + 1}`,
           mountStyle: tpl ? tpl.mountStyle : "album",
-          position: tpl ? tpl.position : [0, 0.85, 0],
+          position: tpl ? tpl.position : nextTheme.albumBookPos,
           rotationY: tpl ? tpl.rotationY : 0,
-          cameraPos: tpl ? tpl.cameraPos : fallbackTpl.cameraPos,
-          cameraTarget: tpl ? tpl.cameraTarget : fallbackTpl.cameraTarget,
+          cameraPos: tpl ? tpl.cameraPos : nextTheme.albumCameraPos,
+          cameraTarget: tpl
+            ? tpl.cameraTarget
+            : [
+                nextTheme.albumBookPos[0],
+                nextTheme.albumBookPos[1] + 0.85,
+                nextTheme.albumBookPos[2],
+              ],
         };
       })
     );
@@ -263,7 +293,6 @@ function CreateWizardInner() {
       const nextSlots: MemorySlot[] = Array.from({ length: totalCount }, (_, idx) => {
         const prevSlot = slots[idx];
         const tpl = theme.hotspotTemplates[idx];
-        const fallbackTpl = theme.hotspotTemplates[idx % theme.hotspotTemplates.length];
         const uploaded = compressedList[idx];
         const rawName = files[idx]?.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ") ?? "";
 
@@ -290,10 +319,12 @@ function CreateWizardInner() {
             : prevSlot?.imageUrl ?? PRESET_ART_LIST[idx % PRESET_ART_LIST.length].url,
           voiceNoteUrl: prevSlot?.voiceNoteUrl,
           voiceNoteLabel: prevSlot?.voiceNoteLabel,
-          position: tpl ? tpl.position : [0, 0.85, 0],
+          position: tpl ? tpl.position : theme.albumBookPos,
           rotationY: tpl ? tpl.rotationY : 0,
-          cameraPos: tpl ? tpl.cameraPos : fallbackTpl.cameraPos,
-          cameraTarget: tpl ? tpl.cameraTarget : fallbackTpl.cameraTarget,
+          cameraPos: tpl ? tpl.cameraPos : theme.albumCameraPos,
+          cameraTarget: tpl
+            ? tpl.cameraTarget
+            : [theme.albumBookPos[0], theme.albumBookPos[1] + 0.85, theme.albumBookPos[2]],
         };
       });
 
@@ -311,7 +342,6 @@ function CreateWizardInner() {
     if (slots.length >= 16) return;
     const theme = MAP_THEMES[mapId];
     const idx = slots.length;
-    const fallbackTpl = theme.hotspotTemplates[idx % theme.hotspotTemplates.length];
     const newSlot: MemorySlot = {
       id: `draft-slot-${idx}-${Date.now()}`,
       slotIndex: idx,
@@ -326,13 +356,14 @@ function CreateWizardInner() {
       }).format(new Date()),
       authorName: creatorName || "Aku",
       imageUrl: PRESET_ART_LIST[idx % PRESET_ART_LIST.length].url,
-      position: [0, 0.85, 0],
+      position: theme.albumBookPos,
       rotationY: 0,
-      cameraPos: fallbackTpl.cameraPos,
-      cameraTarget: fallbackTpl.cameraTarget,
+      cameraPos: theme.albumCameraPos,
+      cameraTarget: [theme.albumBookPos[0], theme.albumBookPos[1] + 0.85, theme.albumBookPos[2]],
     };
     setSlots([...slots, newSlot]);
     setActiveSlotIdx(idx);
+    setFocusTarget({ kind: "slot", slotIndex: idx });
     setIsDirty(true);
     cozyAudio.playFoley("paper");
   };
@@ -502,24 +533,30 @@ function CreateWizardInner() {
         targetWorldId: portalTargetId,
         portalLabel: portalLabel.trim() || "Menuju Dunia Berikutnya",
       },
-      lanterns: [
-        {
-          id: "preview-lantern",
-          senderName: creatorName.trim() || "Pemilik",
-          message: "Selamat datang di ruangan kenangan ini!",
-          createdAt: "Hari ini",
-          colorHex: "#F2C96B",
-        },
-      ],
-      collaborators: [
-        {
-          id: "owner-collab",
-          name: creatorName.trim() || "Pemilik",
-          coatColor: avatar.coatColor,
-          role: "Pemilik",
-        },
-      ],
-      createdAt: new Date().toISOString(),
+      lanterns:
+        existingWorldRef.current?.lanterns && existingWorldRef.current.lanterns.length > 0
+          ? existingWorldRef.current.lanterns
+          : [
+              {
+                id: "preview-lantern",
+                senderName: creatorName.trim() || "Pemilik",
+                message: "Selamat datang di ruangan kenangan ini!",
+                createdAt: "Hari ini",
+                colorHex: "#F2C96B",
+              },
+            ],
+      collaborators:
+        existingWorldRef.current?.collaborators && existingWorldRef.current.collaborators.length > 0
+          ? existingWorldRef.current.collaborators
+          : [
+              {
+                id: "owner-collab",
+                name: creatorName.trim() || "Pemilik",
+                coatColor: avatar.coatColor,
+                role: "Pemilik",
+              },
+            ],
+      createdAt: existingWorldRef.current?.createdAt ?? new Date().toISOString(),
     };
   }, [
     editingWorldId,
@@ -593,6 +630,69 @@ function CreateWizardInner() {
       prev.includes(propId) ? prev.filter((p) => p !== propId) : [...prev, propId]
     );
   };
+
+  if (editRequiresPin && editingWorldId) {
+    return (
+      <main className="min-h-screen bg-[#FBF9F3] flex items-center justify-center p-4">
+        <div className="mv-paper-sheet max-w-sm w-full p-6 text-center space-y-4">
+          <span className="w-12 h-12 mx-auto rounded-2xl bg-[#FBEEF1] border border-[#F0C4D1] text-[#D85A7F] flex items-center justify-center">
+            <LockKeyIcon size={24} />
+          </span>
+          <div>
+            <p className="text-xs font-semibold text-[#7A6B5D]">Verifikasi Pemilik Dunia</p>
+            <h1 className="font-display text-2xl font-semibold text-[#2A2730] mt-1">{title}</h1>
+            <p className="text-xs text-[#686272] mt-1">
+              Dunia ini dilindungi PIN. Masukkan kode PIN sebelum mengubah isi ruangan atau foto.
+            </p>
+          </div>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setVerifyingEditPin(true);
+              setEditPinError("");
+              const clean = sanitizePinCode(editPinInput);
+              const res = await verifyServerPin(editingWorldId, clean);
+              setVerifyingEditPin(false);
+              if (res.valid) {
+                setPinCode(clean);
+                setEditRequiresPin(false);
+                cozyAudio.playFoley("chime");
+              } else {
+                setEditPinError("Kode PIN belum sesuai. Pastikan kamu memasukkan PIN pemilik.");
+              }
+            }}
+            className="space-y-3"
+          >
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              value={editPinInput}
+              onChange={(e) => setEditPinInput(e.target.value)}
+              placeholder="Masukkan PIN…"
+              maxLength={6}
+              className="w-full text-center tracking-[0.35em] font-display text-xl rounded-xl border border-[#D8CEBE] bg-[#FBF9F3] px-4 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
+            />
+            {editPinError && (
+              <p role="alert" className="text-xs text-[#B83B5E] font-medium">
+                {editPinError}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={verifyingEditPin}
+              className="mv-btn-primary w-full py-2.5 text-sm"
+            >
+              {verifyingEditPin ? "Memeriksa PIN…" : "Buka Meja Edit"}
+            </button>
+          </form>
+          <Link href={`/world?id=${encodeURIComponent(editingWorldId)}`} className="inline-block text-xs text-[#686272] hover:underline">
+            Kembali ke dunia 3D
+          </Link>
+        </div>
+      </main>
+    );
+  }
 
   if (publishedWorld) {
     const { token } = serializeWorldForUrl(publishedWorld);
@@ -705,9 +805,7 @@ function CreateWizardInner() {
               onClick={() => {
                 setStep(item.num);
                 setFocusTarget(
-                  item.num === 2 && activeSlotIdx < 4
-                    ? { kind: "slot", slotIndex: activeSlotIdx }
-                    : { kind: "overview" }
+                  item.num === 2 ? { kind: "slot", slotIndex: activeSlotIdx } : { kind: "overview" }
                 );
               }}
               className={`px-3 py-1.5 rounded-full border transition-colors cursor-pointer ${
@@ -831,6 +929,7 @@ function CreateWizardInner() {
                         value={avatar.hairStyle}
                         onChange={(e) => {
                           setAvatar({ ...avatar, hairStyle: e.target.value as HairStyleId });
+                          setAvatarPreviewSignal((n) => n + 1);
                           setIsDirty(true);
                         }}
                         className="w-full rounded-lg border border-[#D8CEBE] bg-white px-2 py-1 text-xs text-[#2A2730]"
@@ -852,6 +951,7 @@ function CreateWizardInner() {
                             ...avatar,
                             accessory: e.target.value as AvatarAccessoryId,
                           });
+                          setAvatarPreviewSignal((n) => n + 1);
                           setIsDirty(true);
                         }}
                         className="w-full rounded-lg border border-[#D8CEBE] bg-white px-2 py-1 text-xs text-[#2A2730]"
@@ -861,6 +961,85 @@ function CreateWizardInner() {
                         <option value="glasses">Kacamata Bulat</option>
                         <option value="none">Tanpa Topi</option>
                       </select>
+                    </div>
+                  </div>
+
+                  {/* Coat, Hair & Skin Swatches */}
+                  <div className="grid grid-cols-3 gap-2 pt-1.5 border-t border-[#ECE5D8]">
+                    <div>
+                      <span className="block text-[10px] font-semibold text-[#655E6E] mb-1">
+                        Warna Baju
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {COAT_SWATCHES.map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            aria-label={`Warna baju ${hex}`}
+                            onClick={() => {
+                              setAvatar({ ...avatar, coatColor: hex });
+                              setAvatarPreviewSignal((n) => n + 1);
+                              setIsDirty(true);
+                            }}
+                            style={{ backgroundColor: hex }}
+                            className={`w-4.5 h-4.5 rounded-full border cursor-pointer ${
+                              avatar.coatColor === hex
+                                ? "ring-2 ring-[#2A2730] border-white"
+                                : "border-[#2A2730]/20"
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] font-semibold text-[#655E6E] mb-1">
+                        Warna Rambut
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {HAIR_SWATCHES.map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            aria-label={`Warna rambut ${hex}`}
+                            onClick={() => {
+                              setAvatar({ ...avatar, hairColor: hex });
+                              setAvatarPreviewSignal((n) => n + 1);
+                              setIsDirty(true);
+                            }}
+                            style={{ backgroundColor: hex }}
+                            className={`w-4.5 h-4.5 rounded-full border cursor-pointer ${
+                              avatar.hairColor === hex
+                                ? "ring-2 ring-[#2A2730] border-white"
+                                : "border-[#2A2730]/20"
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] font-semibold text-[#655E6E] mb-1">
+                        Warna Kulit
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {SKIN_SWATCHES.map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            aria-label={`Warna kulit ${hex}`}
+                            onClick={() => {
+                              setAvatar({ ...avatar, skinTone: hex });
+                              setAvatarPreviewSignal((n) => n + 1);
+                              setIsDirty(true);
+                            }}
+                            style={{ backgroundColor: hex }}
+                            className={`w-4.5 h-4.5 rounded-full border cursor-pointer ${
+                              avatar.skinTone === hex
+                                ? "ring-2 ring-[#2A2730] border-white"
+                                : "border-[#2A2730]/20"
+                            }`}
+                          />
+                        ))}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -961,9 +1140,7 @@ function CreateWizardInner() {
                         type="button"
                         onClick={() => {
                           setActiveSlotIdx(idx);
-                          setFocusTarget(
-                            idx < 4 ? { kind: "slot", slotIndex: idx } : { kind: "overview" }
-                          );
+                          setFocusTarget({ kind: "slot", slotIndex: idx });
                           cozyAudio.playFoley("paper");
                         }}
                         className={`py-1.5 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer tabular-nums ${
@@ -1493,6 +1670,7 @@ function CreateWizardInner() {
               focusTarget={focusTarget}
               viewMode={previewMode}
               lightingMoodOverride={lightingMood}
+              avatarPreviewSignal={avatarPreviewSignal}
               enableCharacterControl
               onSelectSlot={(idx) => {
                 setActiveSlotIdx(idx);

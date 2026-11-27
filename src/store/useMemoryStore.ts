@@ -9,6 +9,29 @@ import {
 } from "@/types/memory";
 
 const STORAGE_KEY = "memoryverse_user_worlds_v1";
+const OWNER_PINS_KEY = "memoryverse_owner_pins_v1";
+
+function loadOwnerPins(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(OWNER_PINS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveOwnerPin(worldId: string, pin?: string) {
+  if (typeof window === "undefined") return;
+  try {
+    const pins = loadOwnerPins();
+    if (pin) pins[worldId] = pin;
+    else delete pins[worldId];
+    window.localStorage.setItem(OWNER_PINS_KEY, JSON.stringify(pins));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function loadStoredWorlds(): MemoryWorld[] {
   if (typeof window === "undefined") return [];
@@ -60,6 +83,11 @@ interface MemoryStoreState {
   toggleCandles: (worldId: string, lit: boolean) => void;
   updateLightingMood: (worldId: string, mood: LightingMood) => void;
   updateAvatar: (worldId: string, avatar: CharacterCustomization) => void;
+  updateAppearance: (
+    worldId: string,
+    avatar: CharacterCustomization,
+    mood: LightingMood
+  ) => void;
 }
 
 export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
@@ -80,14 +108,12 @@ export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
         if (Array.isArray(data.worlds) && data.worlds.length > 0) {
           const local = get().userWorlds;
           const mergedMap = new Map<string, MemoryWorld>();
+          const ownerPins = loadOwnerPins();
           for (const lw of local) mergedMap.set(lw.id, lw);
           for (const sw of data.worlds) {
             const existingLocal = mergedMap.get(sw.id);
-            // Keep local pinCode for owner editing if local already has it
-            mergedMap.set(
-              sw.id,
-              existingLocal?.pinCode ? { ...sw, pinCode: existingLocal.pinCode } : sw
-            );
+            const savedPin = ownerPins[sw.id] || existingLocal?.pinCode;
+            mergedMap.set(sw.id, savedPin ? { ...sw, pinCode: savedPin } : sw);
           }
           const merged = Array.from(mergedMap.values());
           saveStoredWorlds(merged);
@@ -113,16 +139,23 @@ export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
 
   fetchServerWorld: async (id: string) => {
     try {
+      const ownerPin = loadOwnerPins()[id];
+      const headers: Record<string, string> = {};
+      if (ownerPin) {
+        headers["x-world-pin"] = ownerPin;
+      }
       const res = await fetch(`/api/worlds/${encodeURIComponent(id)}`, {
         cache: "no-store",
+        headers,
       });
       if (!res.ok) return null;
       const data = (await res.json()) as { world?: MemoryWorld };
       if (!data.world) return null;
-      const existing = get().userWorlds.filter((w) => w.id !== data.world!.id);
-      const next = [data.world, ...existing];
+      const hydratedWorld = ownerPin ? { ...data.world, pinCode: ownerPin } : data.world;
+      const existing = get().userWorlds.filter((w) => w.id !== hydratedWorld.id);
+      const next = [hydratedWorld, ...existing];
       set({ userWorlds: next });
-      return data.world;
+      return hydratedWorld;
     } catch {
       return null;
     }
@@ -140,8 +173,11 @@ export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
       }
       const data = (await res.json()) as { valid: boolean; world?: MemoryWorld };
       if (data.valid && data.world) {
-        const existing = get().userWorlds.filter((w) => w.id !== data.world!.id);
-        set({ userWorlds: [data.world, ...existing] });
+        saveOwnerPin(id, pin);
+        const unlockedWorld = { ...data.world, pinCode: pin };
+        const existing = get().userWorlds.filter((w) => w.id !== unlockedWorld.id);
+        set({ userWorlds: [unlockedWorld, ...existing] });
+        return { valid: true, world: unlockedWorld };
       }
       return data;
     } catch {
@@ -150,6 +186,7 @@ export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
   },
 
   saveWorld: async (world: MemoryWorld) => {
+    saveOwnerPin(world.id, world.privacyMode === "pin_locked" ? world.pinCode : undefined);
     const existing = get().userWorlds.filter((w) => w.id !== world.id);
     const next = [world, ...existing];
     saveStoredWorlds(next);
@@ -242,6 +279,12 @@ export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
     const next = [updated, ...existing];
     saveStoredWorlds(next);
     set({ userWorlds: next });
+
+    fetch(`/api/worlds/${encodeURIComponent(worldId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lightingMood: mood }),
+    }).catch(() => {});
   },
 
   updateAvatar: (worldId: string, avatar: CharacterCustomization) => {
@@ -252,5 +295,27 @@ export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
     const next = [updated, ...existing];
     saveStoredWorlds(next);
     set({ userWorlds: next });
+
+    fetch(`/api/worlds/${encodeURIComponent(worldId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ avatar }),
+    }).catch(() => {});
+  },
+
+  updateAppearance: (worldId: string, avatar: CharacterCustomization, mood: LightingMood) => {
+    const target = get().getWorldById(worldId);
+    if (!target) return;
+    const updated = { ...target, avatar, lightingMood: mood };
+    const existing = get().userWorlds.filter((w) => w.id !== worldId);
+    const next = [updated, ...existing];
+    saveStoredWorlds(next);
+    set({ userWorlds: next });
+
+    fetch(`/api/worlds/${encodeURIComponent(worldId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ avatar, lightingMood: mood }),
+    }).catch(() => {});
   },
 }));

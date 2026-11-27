@@ -26,9 +26,7 @@ export const MAP_THEMES: Record<LifeMapId, MapThemeConfig> = {
     },
     walkBounds: { minX: -5.6, maxX: 5.6, minZ: -4.2, maxZ: 4.8 },
     obstacles: [
-      // Timber cottage porch at north-west
       { minX: -5.8, maxX: -1.4, minZ: -5.2, maxZ: -2.2 },
-      // Koi pond water basin (except bridge crossing around z = 0.2)
       { minX: 0.7, maxX: 3.4, minZ: -3.2, maxZ: -0.65 },
       { minX: 0.7, maxX: 3.4, minZ: 1.05, maxZ: 3.3 },
     ],
@@ -39,6 +37,15 @@ export const MAP_THEMES: Record<LifeMapId, MapThemeConfig> = {
     capsuleCameraPos: [-1.8, 3.2, 6.6],
     portalPos: [4.75, 0.0, -3.5],
     cassettePos: [-2.85, 0.74, 0.85],
+    albumBookPos: [3.95, 0.0, 3.25],
+    albumCameraPos: [5.4, 2.35, 6.1],
+    decorAnchors: {
+      "sleeping-cat": [-2.25, 0.02, 2.05],
+      "acoustic-guitar": [-1.55, 0.0, -1.75],
+      "star-telescope": [4.35, 0.0, -1.45],
+      "tea-picnic": [-0.35, 0.02, 1.55],
+      "flower-vase": [-4.45, 0.0, -1.55],
+    },
     hotspotTemplates: [
       {
         slotIndex: 0,
@@ -104,11 +111,8 @@ export const MAP_THEMES: Record<LifeMapId, MapThemeConfig> = {
     },
     walkBounds: { minX: -5.5, maxX: 5.5, minZ: -4.1, maxZ: 4.6 },
     obstacles: [
-      // Back bakery glass display counter
       { minX: -5.5, maxX: -0.9, minZ: -5.1, maxZ: -3.0 },
-      // Center round cake table
       { minX: -1.35, maxX: 1.35, minZ: -1.15, maxZ: 1.35 },
-      // Left cozy booth sofa
       { minX: -5.8, maxX: -3.8, minZ: -0.8, maxZ: 2.2 },
     ],
     spawnPos: [0.0, 3.1],
@@ -118,6 +122,15 @@ export const MAP_THEMES: Record<LifeMapId, MapThemeConfig> = {
     capsuleCameraPos: [-1.8, 3.0, 6.5],
     portalPos: [4.65, 0.0, -4.95],
     cassettePos: [2.85, 0.84, -3.95],
+    albumBookPos: [3.25, 0.0, 3.35],
+    albumCameraPos: [4.6, 2.35, 6.2],
+    decorAnchors: {
+      "sleeping-cat": [-3.15, 0.02, 1.65],
+      "acoustic-guitar": [1.85, 0.0, -3.75],
+      "star-telescope": [4.35, 0.0, -1.85],
+      "tea-picnic": [2.05, 0.02, 2.25],
+      "flower-vase": [-0.35, 0.0, -3.35],
+    },
     hotspotTemplates: [
       {
         slotIndex: 0,
@@ -183,11 +196,8 @@ export const MAP_THEMES: Record<LifeMapId, MapThemeConfig> = {
     },
     walkBounds: { minX: -5.4, maxX: 5.4, minZ: -4.0, maxZ: 4.6 },
     obstacles: [
-      // Teacher podium desk
       { minX: -1.3, maxX: 1.3, minZ: -4.2, maxZ: -2.9 },
-      // Left desk cluster
       { minX: -3.6, maxX: -1.5, minZ: -1.4, maxZ: 1.8 },
-      // Right desk cluster
       { minX: 1.5, maxX: 3.6, minZ: -1.4, maxZ: 1.8 },
     ],
     spawnPos: [0.0, 3.2],
@@ -197,6 +207,15 @@ export const MAP_THEMES: Record<LifeMapId, MapThemeConfig> = {
     capsuleCameraPos: [-1.9, 3.0, 6.4],
     portalPos: [4.65, 0.0, -4.95],
     cassettePos: [0.55, 0.92, -3.55],
+    albumBookPos: [-1.95, 0.0, 3.45],
+    albumCameraPos: [-0.65, 2.35, 6.4],
+    decorAnchors: {
+      "sleeping-cat": [-4.65, 0.02, 1.45],
+      "acoustic-guitar": [1.85, 0.0, -3.85],
+      "star-telescope": [-4.75, 0.0, -1.95],
+      "tea-picnic": [4.25, 0.02, 1.65],
+      "flower-vase": [-1.85, 0.0, -3.55],
+    },
     hotspotTemplates: [
       {
         slotIndex: 0,
@@ -262,11 +281,8 @@ export const MAP_THEMES: Record<LifeMapId, MapThemeConfig> = {
     },
     walkBounds: { minX: -5.4, maxX: 5.4, minZ: -4.0, maxZ: 4.6 },
     obstacles: [
-      // Cozy wooden bed in north-west corner
       { minX: -5.9, maxX: -2.4, minZ: -5.0, maxZ: -1.6 },
-      // Study desk against north wall
       { minX: -0.8, maxX: 2.4, minZ: -5.0, maxZ: -3.3 },
-      // Reading sofa on west side
       { minX: -5.8, maxX: -3.5, minZ: 0.8, maxZ: 3.4 },
     ],
     spawnPos: [0.4, 2.4],
@@ -276,6 +292,15 @@ export const MAP_THEMES: Record<LifeMapId, MapThemeConfig> = {
     capsuleCameraPos: [5.6, 3.0, 6.4],
     portalPos: [4.65, 0.0, -4.95],
     cassettePos: [0.35, 0.92, -4.15],
+    albumBookPos: [-2.15, 0.0, 3.55],
+    albumCameraPos: [-0.85, 2.35, 6.45],
+    decorAnchors: {
+      "sleeping-cat": [-1.45, 0.02, 0.95],
+      "acoustic-guitar": [2.75, 0.0, -3.55],
+      "star-telescope": [-3.15, 0.0, -0.55],
+      "tea-picnic": [1.65, 0.02, 2.15],
+      "flower-vase": [2.85, 0.0, 2.45],
+    },
     hotspotTemplates: [
       {
         slotIndex: 0,
@@ -341,9 +366,7 @@ export const MAP_THEMES: Record<LifeMapId, MapThemeConfig> = {
     },
     walkBounds: { minX: -5.6, maxX: 5.6, minZ: -4.1, maxZ: 4.8 },
     obstacles: [
-      // Elevated floral altar dais
       { minX: -2.0, maxX: 2.0, minZ: -5.1, maxZ: -3.2 },
-      // Left & right guest pew rows (leaving wide 2.4m central aisle!)
       { minX: -3.6, maxX: -1.3, minZ: -1.5, maxZ: 2.1 },
       { minX: 1.3, maxX: 3.6, minZ: -1.5, maxZ: 2.1 },
     ],
@@ -354,6 +377,15 @@ export const MAP_THEMES: Record<LifeMapId, MapThemeConfig> = {
     capsuleCameraPos: [-1.95, 3.0, 6.45],
     portalPos: [4.75, 0.0, -3.85],
     cassettePos: [4.15, 0.88, 0.45],
+    albumBookPos: [-2.15, 0.0, 3.55],
+    albumCameraPos: [-0.85, 2.35, 6.45],
+    decorAnchors: {
+      "sleeping-cat": [-4.45, 0.02, 1.65],
+      "acoustic-guitar": [2.65, 0.0, -3.45],
+      "star-telescope": [-4.45, 0.0, -2.35],
+      "tea-picnic": [4.35, 0.02, 2.05],
+      "flower-vase": [-1.55, 0.0, -2.65],
+    },
     hotspotTemplates: [
       {
         slotIndex: 0,

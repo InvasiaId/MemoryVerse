@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { dbListUserWorlds, dbSaveWorld, sanitizeWorldForClient } from "@/lib/serverDb";
 import { MemoryWorld } from "@/types/memory";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   const worlds = await dbListUserWorlds();
   const safeList = worlds.map((w) => sanitizeWorldForClient(w, w.pinCode));

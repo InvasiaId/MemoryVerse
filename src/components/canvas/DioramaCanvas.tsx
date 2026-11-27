@@ -7,6 +7,7 @@ import { ContactShadows, OrbitControls } from "@react-three/drei";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import {
   CassetteIcon,
+  CloseCrossIcon,
   LockKeyIcon,
   PolaroidIcon,
   PortalArchIcon,
@@ -30,6 +31,7 @@ import {
   MemoryPortalArch3D,
   PolaroidStand3D,
   RetroCassettePlayer3D,
+  ScrapbookAlbumStand3D,
   TimeCapsuleChest3D,
   WalkTargetRing3D,
 } from "./DioramaProps";
@@ -106,8 +108,8 @@ function ScreenSpacePinProjector({
 
   useFrame(() => {
     const padX = 28;
-    const padTop = 76;
-    const padBottom = 60;
+    const padTop = 78;
+    const padBottom = 74;
 
     for (const anchor of anchors) {
       const el = pinRefs.current[anchor.key];
@@ -157,9 +159,11 @@ function ScreenSpacePinProjector({
 function AnalogThumbstick({
   joypadInputRef,
   onStartMove,
+  onCollapse,
 }: {
   joypadInputRef: React.MutableRefObject<{ x: number; y: number }>;
   onStartMove: () => void;
+  onCollapse: () => void;
 }) {
   const padRef = useRef<HTMLDivElement>(null);
   const [knobOffset, setKnobOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -194,34 +198,48 @@ function AnalogThumbstick({
   };
 
   return (
-    <div
-      ref={padRef}
-      role="application"
-      aria-label="Analog penggerak karakter 360 derajat"
-      onPointerDown={(e) => {
-        e.currentTarget.setPointerCapture(e.pointerId);
-        draggingRef.current = true;
-        onStartMove();
-        updateVector(e.clientX, e.clientY);
-      }}
-      onPointerMove={(e) => {
-        if (!draggingRef.current) return;
-        updateVector(e.clientX, e.clientY);
-      }}
-      onPointerUp={resetStick}
-      onPointerCancel={resetStick}
-      style={{ touchAction: "none" }}
-      className="absolute bottom-20 left-4 sm:left-6 z-20 w-24 h-24 rounded-full bg-[#FFFDF9]/88 border-2 border-[#DFD6C7] shadow-md flex items-center justify-center cursor-grab active:cursor-grabbing select-none"
-    >
-      <div className="w-16 h-16 rounded-full border border-dashed border-[#D8CEBE] flex items-center justify-center pointer-events-none">
-        <span className="text-[9px] font-bold text-[#847D8F] opacity-60">360°</span>
-      </div>
+    <div className="absolute bottom-20 left-4 sm:left-6 z-20 flex items-start gap-1">
       <div
-        style={{
-          transform: `translate3d(${knobOffset.x.toFixed(1)}px, ${knobOffset.y.toFixed(1)}px, 0)`,
+        ref={padRef}
+        role="application"
+        aria-label="Analog penggerak karakter 360 derajat"
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          draggingRef.current = true;
+          onStartMove();
+          updateVector(e.clientX, e.clientY);
         }}
-        className="absolute w-10 h-10 rounded-full bg-[#D85A7F] border-2 border-[#9E3353] shadow-[0_2px_0_0_#9E3353] pointer-events-none transition-transform duration-75"
-      />
+        onPointerMove={(e) => {
+          if (!draggingRef.current) return;
+          updateVector(e.clientX, e.clientY);
+        }}
+        onPointerUp={resetStick}
+        onPointerCancel={resetStick}
+        style={{ touchAction: "none" }}
+        className="relative w-24 h-24 rounded-full bg-[#FFFDF9]/90 border-2 border-[#DFD6C7] shadow-md flex items-center justify-center cursor-grab active:cursor-grabbing select-none"
+      >
+        <div className="w-16 h-16 rounded-full border border-dashed border-[#D8CEBE] flex items-center justify-center pointer-events-none">
+          <span className="text-[9px] font-bold text-[#847D8F] opacity-65">360°</span>
+        </div>
+        <div
+          style={{
+            transform: `translate3d(${knobOffset.x.toFixed(1)}px, ${knobOffset.y.toFixed(1)}px, 0)`,
+          }}
+          className="absolute w-10 h-10 rounded-full bg-[#D85A7F] border-2 border-[#9E3353] shadow-[0_2px_0_0_#9E3353] pointer-events-none transition-transform duration-75"
+        />
+      </div>
+      <button
+        type="button"
+        onClick={() => {
+          resetStick();
+          onCollapse();
+        }}
+        aria-label="Sembunyikan tombol analog"
+        title="Sembunyikan analog"
+        className="w-6 h-6 -ml-3 rounded-full bg-[#FFFDF9] border border-[#D8CEBE] text-[#686272] hover:text-[#2A2730] flex items-center justify-center shadow-xs cursor-pointer"
+      >
+        <CloseCrossIcon size={11} />
+      </button>
     </div>
   );
 }
@@ -233,6 +251,7 @@ function CharacterAndCameraStage({
   focusTarget,
   enableCharacterControl,
   reducedMotion,
+  avatarPreviewSignal = 0,
   joypadInputRef,
   walkTarget,
   onClearWalkTarget,
@@ -245,6 +264,7 @@ function CharacterAndCameraStage({
   focusTarget: CameraFocusTarget;
   enableCharacterControl: boolean;
   reducedMotion: boolean;
+  avatarPreviewSignal?: number;
   joypadInputRef: React.MutableRefObject<{ x: number; y: number }>;
   walkTarget: [number, number] | null;
   onClearWalkTarget: () => void;
@@ -256,7 +276,7 @@ function CharacterAndCameraStage({
   const playerGroupRef = useRef<THREE.Group>(null);
 
   const playerPos = useRef<[number, number]>([...theme.spawnPos]);
-  const playerHeading = useRef<number>(Math.PI);
+  const playerHeading = useRef<number>(0.52);
   const [isMovingState, setIsMovingState] = useState(false);
   const movingFlagRef = useRef(false);
   const keysPressed = useRef<Set<string>>(new Set());
@@ -268,12 +288,29 @@ function CharacterAndCameraStage({
 
   useEffect(() => {
     playerPos.current = [...theme.spawnPos];
-    playerHeading.current = Math.PI;
+    // Face warm 3/4 diagonal toward camera on entry so character expression & outfit are visible!
+    playerHeading.current = 0.52;
     if (playerGroupRef.current) {
       playerGroupRef.current.position.set(theme.spawnPos[0], 0, theme.spawnPos[1]);
-      playerGroupRef.current.rotation.y = Math.PI;
+      playerGroupRef.current.rotation.y = 0.52;
     }
   }, [world.id, theme]);
+
+  useEffect(() => {
+    if (avatarPreviewSignal > 0) {
+      playerHeading.current = 0.52;
+      if (playerGroupRef.current) {
+        playerGroupRef.current.rotation.y = 0.52;
+      }
+    }
+  }, [avatarPreviewSignal]);
+
+  useEffect(() => {
+    if (focusTarget.kind === "slot") {
+      keysPressed.current.delete("ArrowLeft");
+      keysPressed.current.delete("ArrowRight");
+    }
+  }, [focusTarget.kind]);
 
   useEffect(() => {
     if (!enableCharacterControl || typeof window === "undefined") return;
@@ -287,6 +324,10 @@ function CharacterAndCameraStage({
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTypingElement(e.target)) return;
       const code = e.code;
+      // Reserve ArrowLeft & ArrowRight for flipping memory photos while a story card is open
+      if (focusTarget.kind === "slot" && (code === "ArrowLeft" || code === "ArrowRight")) {
+        return;
+      }
       if (
         code === "KeyW" ||
         code === "KeyA" ||
@@ -333,8 +374,17 @@ function CharacterAndCameraStage({
       if (slot) {
         persp.fov = 38;
         persp.updateProjectionMatrix();
-        desiredCamPos.current.set(...slot.cameraPos);
-        desiredCamLook.current.set(...slot.cameraTarget);
+        if (slot.mountStyle === "album") {
+          desiredCamPos.current.set(...theme.albumCameraPos);
+          desiredCamLook.current.set(
+            theme.albumBookPos[0],
+            theme.albumBookPos[1] + 0.85,
+            theme.albumBookPos[2]
+          );
+        } else {
+          desiredCamPos.current.set(...slot.cameraPos);
+          desiredCamLook.current.set(...slot.cameraTarget);
+        }
         focusAnimating.current = true;
         return;
       }
@@ -469,6 +519,18 @@ function CharacterAndCameraStage({
         if (d < bestDist) {
           bestDist = d;
           found = { kind: "slot", slotIndex: slot.slotIndex, label: `Baca "${slot.title}"` };
+        }
+      }
+
+      if (world.memories.length > 4) {
+        const dAlbum = Math.hypot(px - theme.albumBookPos[0], pz - theme.albumBookPos[2]);
+        if (dAlbum < bestDist) {
+          bestDist = dAlbum;
+          found = {
+            kind: "slot",
+            slotIndex: 4,
+            label: `Buka Buku Album (+${world.memories.length - 4} foto)`,
+          };
         }
       }
 
@@ -665,6 +727,7 @@ export interface DioramaCanvasProps {
   lightingMoodOverride?: LightingMood;
   enableCharacterControl?: boolean;
   showOnScreenJoypad?: boolean;
+  avatarPreviewSignal?: number;
   compactPins?: boolean;
   hidePins?: boolean;
   isPlayingCassette?: boolean;
@@ -686,6 +749,7 @@ export function DioramaCanvas({
   lightingMoodOverride,
   enableCharacterControl = false,
   showOnScreenJoypad = false,
+  avatarPreviewSignal = 0,
   compactPins = false,
   hidePins = false,
   isPlayingCassette = false,
@@ -702,6 +766,7 @@ export function DioramaCanvas({
   const [sceneReady, setSceneReady] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [walkTarget, setWalkTarget] = useState<[number, number] | null>(null);
+  const [joypadExpanded, setJoypadExpanded] = useState(false);
 
   const pinRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const pointerDownPos = useRef<{ x: number; y: number } | null>(null);
@@ -717,6 +782,9 @@ export function DioramaCanvas({
     if (typeof window !== "undefined" && window.matchMedia) {
       const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
       setReducedMotion(mq.matches);
+      // Auto-expand analog stick on touch/coarse screens; keep desktop compact by default
+      const coarse = window.matchMedia("(pointer: coarse)");
+      setJoypadExpanded(coarse.matches || window.innerWidth < 768);
     }
   }, []);
 
@@ -732,11 +800,12 @@ export function DioramaCanvas({
     onClearFocus?.();
   }, [onClearFocus]);
 
-  // Physical frames mounted in 3D space (first 4 architectural hotspots); slots 5+ live in album tour
+  // Physical frames mounted in 3D space (first 4 architectural hotspots); slots 5+ live in album lectern
   const physicalSlots = useMemo(
     () => world.memories.filter((m) => m.mountStyle !== "album").slice(0, 4),
     [world.memories]
   );
+  const extraAlbumCount = Math.max(0, world.memories.length - 4);
 
   const anchors = useMemo<PinAnchor[]>(() => {
     const list: PinAnchor[] = physicalSlots.map((slot) => ({
@@ -747,6 +816,17 @@ export function DioramaCanvas({
         slot.position[2],
       ],
     }));
+
+    if (extraAlbumCount > 0) {
+      list.push({
+        key: "album",
+        worldPos: [
+          theme.albumBookPos[0],
+          theme.albumBookPos[1] + 1.38,
+          theme.albumBookPos[2],
+        ],
+      });
+    }
 
     if (world.timeCapsule.enabled) {
       list.push({
@@ -768,7 +848,7 @@ export function DioramaCanvas({
     });
 
     return list;
-  }, [physicalSlots, world.timeCapsule.enabled, world.portal.enabled, theme, compactPins]);
+  }, [physicalSlots, extraAlbumCount, world.timeCapsule.enabled, world.portal.enabled, theme, compactPins]);
 
   if (!webglAvailable) {
     return (
@@ -885,7 +965,7 @@ export function DioramaCanvas({
             onToggleCandles={onToggleCandles}
           />
 
-          <CozyDecorProps3D propsList={world.decorProps} />
+          <CozyDecorProps3D propsList={world.decorProps} anchors={theme.decorAnchors} />
 
           {physicalSlots.map((slot) => (
             <PolaroidStand3D
@@ -908,6 +988,20 @@ export function DioramaCanvas({
               }}
             />
           ))}
+
+          {extraAlbumCount > 0 && (
+            <ScrapbookAlbumStand3D
+              position={theme.albumBookPos}
+              extraCount={extraAlbumCount}
+              isSelected={selectedSlotIndex !== null && selectedSlotIndex >= 4}
+              accentColor={theme.palette.accent}
+              onSelect={() => {
+                const targetIdx =
+                  selectedSlotIndex !== null && selectedSlotIndex >= 4 ? selectedSlotIndex : 4;
+                onSelectSlot(targetIdx);
+              }}
+            />
+          )}
 
           <TimeCapsuleChest3D
             capsule={world.timeCapsule}
@@ -958,6 +1052,7 @@ export function DioramaCanvas({
           focusTarget={focusTarget}
           enableCharacterControl={enableCharacterControl}
           reducedMotion={reducedMotion}
+          avatarPreviewSignal={avatarPreviewSignal}
           joypadInputRef={joypadInputRef}
           walkTarget={walkTarget}
           onClearWalkTarget={handleClearWalkTarget}
@@ -1003,6 +1098,33 @@ export function DioramaCanvas({
               </button>
             );
           })}
+
+          {extraAlbumCount > 0 && (
+            <button
+              key={`${world.id}-album`}
+              ref={(el) => {
+                pinRefs.current["album"] = el;
+              }}
+              type="button"
+              onClick={() =>
+                onSelectSlot(
+                  selectedSlotIndex !== null && selectedSlotIndex >= 4 ? selectedSlotIndex : 4
+                )
+              }
+              aria-label={`Buka buku album tambahan (${extraAlbumCount} foto)`}
+              style={{ opacity: 0, top: 0, left: 0 }}
+              className={`absolute flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold border shadow-xs transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F] ${
+                selectedSlotIndex !== null && selectedSlotIndex >= 4
+                  ? "bg-[#D85A7F] text-white border-[#9E3353]"
+                  : "bg-[#FFFDF9]/95 text-[#2A2730] border-[#D8CEBE] hover:bg-white"
+              }`}
+            >
+              <PolaroidIcon size={13} />
+              <span>
+                {compactPins ? `+${extraAlbumCount}` : `Buku Album (+${extraAlbumCount})`}
+              </span>
+            </button>
+          )}
 
           {world.timeCapsule.enabled && (
             <button
@@ -1064,13 +1186,25 @@ export function DioramaCanvas({
       )}
 
       {enableCharacterControl && showOnScreenJoypad && !hidePins && (
-        <AnalogThumbstick
-          joypadInputRef={joypadInputRef}
-          onStartMove={() => {
-            onClearFocus?.();
-            setWalkTarget(null);
-          }}
-        />
+        joypadExpanded ? (
+          <AnalogThumbstick
+            joypadInputRef={joypadInputRef}
+            onStartMove={() => {
+              onClearFocus?.();
+              setWalkTarget(null);
+            }}
+            onCollapse={() => setJoypadExpanded(false)}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setJoypadExpanded(true)}
+            aria-label="Tampilkan analog penggerak karakter"
+            className="absolute bottom-20 left-4 sm:left-6 z-20 rounded-full bg-[#FFFDF9]/92 border border-[#DFD6C7] shadow-xs px-3 py-1.5 text-[11px] font-semibold text-[#554E5E] hover:text-[#2A2730] hover:bg-white cursor-pointer"
+          >
+            Analog 360°
+          </button>
+        )
       )}
     </div>
   );

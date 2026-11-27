@@ -154,7 +154,9 @@ export interface MapThemeConfig {
   capsuleCameraPos: [number, number, number];
   portalPos: [number, number, number];
   cassettePos: [number, number, number];
-  albumBookPos?: [number, number, number];
+  albumBookPos: [number, number, number];
+  albumCameraPos: [number, number, number];
+  decorAnchors: Record<DecorPropId, [number, number, number]>;
   hotspotTemplates: Array<{
     slotIndex: number;
     hotspotLabel: string;

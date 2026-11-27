@@ -65,92 +65,154 @@ export function MemoryCardOverlay({
   onNext: () => void;
   onClose: () => void;
 }) {
+  const [zoomedImage, setZoomedImage] = useState(false);
+
+  useEffect(() => {
+    setZoomedImage(false);
+  }, [slot.id]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        if (zoomedImage) {
+          setZoomedImage(false);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, zoomedImage]);
 
   return (
-    <div
-      role="dialog"
-      aria-label={slot.title}
-      className="fixed inset-x-3 bottom-20 sm:inset-x-auto sm:right-6 sm:bottom-24 sm:w-[400px] z-30 mv-paper-sheet p-4 sm:p-5 overscroll-contain"
-    >
-      <div className="flex items-start justify-between gap-3 mb-3">
-        <div>
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7A6B5D] bg-[#F4EFE4] px-2.5 py-1 rounded-full tabular-nums">
-            <PolaroidIcon size={13} />
-            <span>
-              Kenangan {slot.slotIndex + 1} dari {totalSlots}
+    <>
+      <div
+        role="dialog"
+        aria-label={slot.title}
+        className="fixed inset-x-3 bottom-20 sm:inset-x-auto sm:right-6 sm:bottom-24 sm:w-[400px] max-h-[calc(100dvh-9.5rem)] overflow-y-auto z-30 mv-paper-sheet p-4 sm:p-5 overscroll-contain"
+      >
+        <div className="flex items-start justify-between gap-3 mb-3">
+          <div>
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7A6B5D] bg-[#F4EFE4] px-2.5 py-1 rounded-full tabular-nums">
+              <PolaroidIcon size={13} />
+              <span>
+                Kenangan {slot.slotIndex + 1} dari {totalSlots}
+              </span>
             </span>
-          </span>
-          <h3 className="font-display text-lg sm:text-xl font-semibold text-[#2A2730] mt-1.5">
-            {slot.title}
-          </h3>
+            <h3 className="font-display text-lg sm:text-xl font-semibold text-[#2A2730] mt-1.5">
+              {slot.title}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup kartu cerita"
+            className="p-1.5 rounded-full border border-[#E5DDD0] text-[#655E6E] hover:text-[#2A2730] hover:bg-[#F4EFE4] cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
+          >
+            <CloseCrossIcon size={16} />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Tutup kartu cerita"
-          className="p-1.5 rounded-full border border-[#E5DDD0] text-[#655E6E] hover:text-[#2A2730] hover:bg-[#F4EFE4] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
-        >
-          <CloseCrossIcon size={16} />
-        </button>
+
+        <div className="mv-polaroid-frame mb-3.5">
+          <button
+            type="button"
+            onClick={() => setZoomedImage(true)}
+            aria-label={`Perbesar foto ${slot.title}`}
+            className="group relative block aspect-[5/4] w-full overflow-hidden rounded-md bg-[#F4EFE4] cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F]"
+          >
+            <img
+              src={slot.imageUrl}
+              alt={slot.title}
+              width={500}
+              height={400}
+              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+            />
+            <span className="absolute bottom-2 right-2 rounded-full bg-[#2A2730]/78 text-[#FAF6F0] px-2.5 py-0.5 text-[10px] font-semibold">
+              Perbesar Foto
+            </span>
+          </button>
+          <div className="pt-2.5 flex items-center justify-between text-xs text-[#686272]">
+            <span className="font-medium">{slot.dateLabel}</span>
+            <span>Oleh {slot.authorName}</span>
+          </div>
+        </div>
+
+        <p className="text-sm leading-relaxed text-[#3D3846] mb-4 max-h-32 overflow-y-auto pr-1">
+          {slot.story || "Momen hangat yang tersimpan di sudut dunia ini."}
+        </p>
+
+        {(slot.voiceNoteUrl || slot.voiceNoteLabel) && (
+          <button
+            type="button"
+            onClick={onPlayVoice}
+            className={`w-full mb-3.5 flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F] ${
+              isPlayingVoice
+                ? "bg-[#EEF4EC] border-[#4E9A76] text-[#2E664B]"
+                : "bg-[#FBF9F3] border-[#DFD6C7] text-[#2A2730] hover:bg-[#F4EFE4]"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <CassetteIcon size={16} />
+              <span>{slot.voiceNoteLabel || "Putar rekaman suara kenangan"}</span>
+            </span>
+            <span>{isPlayingVoice ? "Berhenti" : "Dengarkan"}</span>
+          </button>
+        )}
+
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#ECE5D8]">
+          <button type="button" onClick={onPrev} className="mv-btn-secondary px-3.5 py-1.5 text-xs">
+            <ChevronLeftIcon size={15} />
+            <span>Sebelumnya</span>
+          </button>
+          <span className="text-xs text-[#7A7384] truncate max-w-[130px]">{slot.hotspotLabel}</span>
+          <button type="button" onClick={onNext} className="mv-btn-secondary px-3.5 py-1.5 text-xs">
+            <span>Selanjutnya</span>
+            <ChevronRightIcon size={15} />
+          </button>
+        </div>
       </div>
 
-      <div className="mv-polaroid-frame mb-3.5">
-        <div className="aspect-[5/4] w-full overflow-hidden rounded-md bg-[#F4EFE4]">
-          <img
-            src={slot.imageUrl}
-            alt={slot.title}
-            width={500}
-            height={400}
-            className="w-full h-full object-cover"
-          />
-        </div>
-        <div className="pt-2.5 flex items-center justify-between text-xs text-[#686272]">
-          <span className="font-medium">{slot.dateLabel}</span>
-          <span>Oleh {slot.authorName}</span>
-        </div>
-      </div>
-
-      <p className="text-sm leading-relaxed text-[#3D3846] mb-4 max-h-32 overflow-y-auto pr-1">
-        {slot.story || "Momen hangat yang tersimpan di sudut dunia ini."}
-      </p>
-
-      {(slot.voiceNoteUrl || slot.voiceNoteLabel) && (
-        <button
-          type="button"
-          onClick={onPlayVoice}
-          className={`w-full mb-3.5 flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D85A7F] ${
-            isPlayingVoice
-              ? "bg-[#EEF4EC] border-[#4E9A76] text-[#2E664B]"
-              : "bg-[#FBF9F3] border-[#DFD6C7] text-[#2A2730] hover:bg-[#F4EFE4]"
-          }`}
+      {zoomedImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Tampilan penuh ${slot.title}`}
+          onClick={() => setZoomedImage(false)}
+          className="fixed inset-0 z-50 bg-[#2A2730]/82 backdrop-blur-xs flex flex-col items-center justify-center p-4"
         >
-          <span className="flex items-center gap-2">
-            <CassetteIcon size={16} />
-            <span>{slot.voiceNoteLabel || "Putar rekaman suara kenangan"}</span>
-          </span>
-          <span>{isPlayingVoice ? "Berhenti" : "Dengarkan"}</span>
-        </button>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#FFFDF9] border border-[#E5DDD0] rounded-2xl p-3 sm:p-4 shadow-xl max-w-3xl w-full flex flex-col items-center gap-3"
+          >
+            <div className="w-full flex items-center justify-between gap-3 px-1">
+              <div className="min-w-0">
+                <p className="font-display text-base font-semibold text-[#2A2730] truncate">
+                  {slot.title}
+                </p>
+                <p className="text-xs text-[#686272]">
+                  {slot.dateLabel} — Oleh {slot.authorName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomedImage(false)}
+                aria-label="Tutup tampilan foto penuh"
+                className="mv-btn-secondary px-3 py-1.5 text-xs shrink-0"
+              >
+                <CloseCrossIcon size={14} />
+                <span>Tutup</span>
+              </button>
+            </div>
+            <img
+              src={slot.imageUrl}
+              alt={slot.title}
+              className="max-h-[74dvh] w-auto max-w-full object-contain rounded-xl bg-[#F4EFE4]"
+            />
+          </div>
+        </div>
       )}
-
-      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#ECE5D8]">
-        <button type="button" onClick={onPrev} className="mv-btn-secondary px-3.5 py-1.5 text-xs">
-          <ChevronLeftIcon size={15} />
-          <span>Sebelumnya</span>
-        </button>
-        <span className="text-xs text-[#7A7384] truncate max-w-[130px]">{slot.hotspotLabel}</span>
-        <button type="button" onClick={onNext} className="mv-btn-secondary px-3.5 py-1.5 text-xs">
-          <span>Selanjutnya</span>
-          <ChevronRightIcon size={15} />
-        </button>
-      </div>
-    </div>
+    </>
   );
 }
 

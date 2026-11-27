@@ -194,7 +194,6 @@ export function deserializeWorldFromUrl(token: string): MemoryWorld | null {
 
     const memories = Array.from({ length: totalCount }, (_, idx) => {
       const tpl = theme.hotspotTemplates[idx];
-      const fallbackTpl = theme.hotspotTemplates[idx % theme.hotspotTemplates.length];
       const m = rawMem[idx];
       return {
         id: `${parsed.id}-slot-${idx}`,
@@ -207,10 +206,12 @@ export function deserializeWorldFromUrl(token: string): MemoryWorld | null {
         authorName: m?.a || parsed.cn || "Sahabat",
         imageUrl: unpackImageRef(m?.img || "", idx),
         voiceNoteLabel: m?.vl,
-        position: tpl ? tpl.position : ([0, 0.85, 0] as [number, number, number]),
+        position: tpl ? tpl.position : theme.albumBookPos,
         rotationY: tpl ? tpl.rotationY : 0,
-        cameraPos: tpl ? tpl.cameraPos : fallbackTpl.cameraPos,
-        cameraTarget: tpl ? tpl.cameraTarget : fallbackTpl.cameraTarget,
+        cameraPos: tpl ? tpl.cameraPos : theme.albumCameraPos,
+        cameraTarget: tpl
+          ? tpl.cameraTarget
+          : ([theme.albumBookPos[0], 0.9, theme.albumBookPos[2]] as [number, number, number]),
       };
     });
 

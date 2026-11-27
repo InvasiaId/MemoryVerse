@@ -9,7 +9,7 @@ import {
 import { validateImageFile } from "@/lib/imageCompressor";
 import { LIFE_MAP_LIST, MAP_THEMES } from "@/lib/maps";
 import { CURATED_WORLDS } from "@/lib/sampleWorlds";
-import { sanitizeWorldForClient } from "@/lib/serverDb";
+import { dbDeleteWorld, dbGetWorld, dbSaveWorld, sanitizeWorldForClient } from "@/lib/serverDb";
 import { deserializeWorldFromUrl, serializeWorldForUrl } from "@/lib/share";
 import { resolveWalkStep } from "@/components/canvas/DioramaCanvas";
 import { MemoryWorld, TimeCapsuleData } from "@/types/memory";
@@ -253,5 +253,50 @@ describe("Server-side redaction, multi-photo album, & avatar customization", () 
     expect(restored?.avatar?.accessory).toBe("glasses");
     expect(restored?.decorProps).toContain("sleeping-cat");
     expect(restored?.timeCapsule.secretLetter).toBe("");
+    // Extra album slots (#5..#8) must target the 3D Scrapbook Album Stand rather than Frame #1
+    const chapelTheme = MAP_THEMES[CURATED_WORLDS[3].mapId];
+    expect(restored?.memories[4].mountStyle).toBe("album");
+    expect(restored?.memories[4].cameraPos).toEqual(chapelTheme.albumCameraPos);
+  });
+
+  it("keeps per-map 3D decor anchors and album stands clear of Koi ponds and room obstacles", () => {
+    for (const theme of LIFE_MAP_LIST) {
+      expect(theme.albumBookPos.length).toBe(3);
+      expect(theme.albumCameraPos.length).toBe(3);
+      const anchorEntries = Object.entries(theme.decorAnchors);
+      expect(anchorEntries.length).toBe(5);
+
+      const allPlacedPoints = [...anchorEntries.map(([, pos]) => pos), theme.albumBookPos];
+      for (const [px, py, pz] of allPlacedPoints) {
+        expect(Number.isFinite(px) && Number.isFinite(py) && Number.isFinite(pz)).toBe(true);
+        for (const box of theme.obstacles) {
+          const insideObstacle =
+            px > box.minX && px < box.maxX && pz > box.minZ && pz < box.maxZ;
+          expect(insideObstacle).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("handles concurrent dbSaveWorld and dbGetWorld calls without file truncation races", async () => {
+    const testIds = ["concurrent-test-a", "concurrent-test-b", "concurrent-test-c"];
+    await Promise.all(
+      testIds.map((id, i) =>
+        dbSaveWorld({
+          ...CURATED_WORLDS[0],
+          id,
+          slug: id,
+          title: `Concurrent World ${i}`,
+        })
+      )
+    );
+
+    const fetched = await Promise.all(testIds.map((id) => dbGetWorld(id)));
+    for (let i = 0; i < testIds.length; i++) {
+      expect(fetched[i]).not.toBeNull();
+      expect(fetched[i]?.title).toBe(`Concurrent World ${i}`);
+    }
+
+    await Promise.all(testIds.map((id) => dbDeleteWorld(id)));
   });
 });

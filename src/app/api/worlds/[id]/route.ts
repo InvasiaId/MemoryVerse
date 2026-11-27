@@ -6,7 +6,14 @@ import {
   dbSaveWorld,
   sanitizeWorldForClient,
 } from "@/lib/serverDb";
-import { MemorySlot, WishingLantern } from "@/types/memory";
+import {
+  CharacterCustomization,
+  LightingMood,
+  MemorySlot,
+  WishingLantern,
+} from "@/types/memory";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(
   req: NextRequest,
@@ -67,6 +74,8 @@ export async function PATCH(
     addLantern?: WishingLantern;
     updateSlot?: { slotIndex: number; patch: Partial<MemorySlot> };
     candlesLit?: boolean;
+    lightingMood?: LightingMood;
+    avatar?: CharacterCustomization;
   };
 
   let updated = { ...world };
@@ -90,6 +99,14 @@ export async function PATCH(
 
   if (typeof body.candlesLit === "boolean") {
     updated = { ...updated, candlesLit: body.candlesLit };
+  }
+
+  if (body.lightingMood) {
+    updated = { ...updated, lightingMood: body.lightingMood };
+  }
+
+  if (body.avatar) {
+    updated = { ...updated, avatar: body.avatar };
   }
 
   await dbSaveWorld(updated);
